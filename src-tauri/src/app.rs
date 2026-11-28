@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::cue::{self, Cue};
 use crate::history::{Entry, History};
 use crate::keys::Shortcut;
 use crate::paste::Clipboard;
-use crate::stt::Engine;
+use crate::stt::{Decoding, Engine};
 use crate::update;
 use crate::{overlay, paste};
 
@@ -51,7 +51,12 @@ pub struct App {
     phase: Mutex<Phase>,
     /// The running recording and whether to paste its text.
     recording: Mutex<Option<(Recording, bool)>>,
-    engine: OnceLock<Engine>,
+    /// Replaced in the background when the decoding changes; a running
+    /// recognition keeps its own reference until it is done.
+    engine: RwLock<Option<Arc<Engine>>>,
+    model_dir: OnceLock<PathBuf>,
+    /// Serializes engine reloads.
+    reload: Mutex<()>,
     clipboard: Mutex<Option<Clipboard>>,
     status: Mutex<String>,
     tray: OnceLock<(TrayIcon, MenuItem<Wry>)>,
@@ -74,7 +79,9 @@ impl App {
             config_error,
             phase: Mutex::new(Phase::Loading),
             recording: Mutex::new(None),
-            engine: OnceLock::new(),
+            engine: RwLock::new(None),
+            model_dir: OnceLock::new(),
+            reload: Mutex::new(()),
             clipboard: Mutex::new(None),
             status: Mutex::new("Starting".into()),
             tray: OnceLock::new(),
@@ -139,17 +146,52 @@ impl App {
         let loaded = dir.and_then(|d| {
             overlay::show(&self.handle, overlay::State::Loading);
             self.set_status("Loading model");
-            Engine::load(&d)
+            let _ = self.model_dir.set(d.clone());
+            Engine::load(&d, self.decoding())
         });
         match loaded {
             Ok(engine) => {
-                let _ = self.engine.set(engine);
+                *self.engine.write().unwrap() = Some(Arc::new(engine));
                 *self.phase.lock().unwrap() = Phase::Idle;
                 overlay::hide(&self.handle);
                 self.set_status("Ready");
                 tracing::info!("model loaded");
+                // The dictionary may have changed while the model was loading.
+                self.reload_engine();
             }
             // Shows the error badge briefly; the message stays in the tray.
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// Decoding wanted by the current config: beam search only while the
+    /// dictionary has terms, since it is about three times slower (ADR 0011).
+    fn decoding(&self) -> Decoding {
+        let config = self.config.lock().unwrap();
+        Decoding {
+            beam_search: !config.dictionary.is_empty(),
+            boost: config.dictionary_boost,
+        }
+    }
+
+    /// Reload the model if the wanted decoding differs from the loaded one.
+    /// Blocks while loading; dictation keeps using the old engine meanwhile.
+    fn reload_engine(self: &Arc<Self>) {
+        let _guard = self.reload.lock().unwrap();
+        let wanted = self.decoding();
+        let current = self.engine.read().unwrap().clone();
+        let (Some(current), Some(dir)) = (current, self.model_dir.get()) else {
+            return; // Not loaded yet; load_model checks again when done.
+        };
+        if current.decoding().beam_search == wanted.beam_search {
+            return;
+        }
+        self.set_status("Loading model");
+        match Engine::load(dir, wanted) {
+            Ok(engine) => {
+                *self.engine.write().unwrap() = Some(Arc::new(engine));
+                self.set_status("Ready");
+            }
             Err(e) => self.fail(e),
         }
     }
@@ -219,9 +261,11 @@ impl App {
         if audio.is_silent() {
             return Err("the microphone delivered only silence; check the input device".into());
         }
-        let engine = self.engine.get().ok_or("model not loaded")?;
+        let engine = self.engine.read().unwrap().clone();
+        let engine = engine.ok_or("model not loaded")?;
+        let dictionary = self.config.lock().unwrap().dictionary.clone();
         let started = std::time::Instant::now();
-        let text = engine.transcribe(&audio.samples, audio.sample_rate)?;
+        let text = engine.transcribe(&audio.samples, audio.sample_rate, &dictionary)?;
         tracing::info!(
             "transcribed {:.1}s of audio in {:.2}s",
             audio.duration_secs(),
@@ -355,6 +399,7 @@ pub struct AppInfo {
     clear_history_on_exit: bool,
     copy_to_clipboard: bool,
     sound_cues: bool,
+    dictionary: Vec<String>,
     config_error: Option<String>,
     status: String,
     shortcut: String,
@@ -376,6 +421,7 @@ pub fn app_info(app: State) -> AppInfo {
         clear_history_on_exit: config.clear_history_on_exit,
         copy_to_clipboard: config.copy_to_clipboard,
         sound_cues: config.sound_cues,
+        dictionary: config.dictionary,
         config_error: app.config_error.clone(),
         status: app.status(),
         shortcut: config.shortcut,
@@ -438,6 +484,27 @@ pub fn save_sound_cues(app: State, enabled: bool) -> Result<(), String> {
     crate::config::save(&app.paths.config, &updated)?;
     *config = updated;
     Ok(())
+}
+
+/// Validate and persist the dictionary; returns the normalized list.
+/// Switching between an empty and a non-empty list reloads the model in the
+/// background (ADR 0011).
+#[tauri::command]
+pub fn save_dictionary(app: State, terms: Vec<String>) -> Result<Vec<String>, String> {
+    if app.config_error.is_some() {
+        return Err("The config file is invalid. Fix it by hand and restart.".into());
+    }
+    let terms = crate::dictionary::normalize(&terms)?;
+    {
+        let mut config = app.config.lock().unwrap();
+        let mut updated = config.clone();
+        updated.dictionary = terms.clone();
+        crate::config::save(&app.paths.config, &updated)?;
+        *config = updated;
+    }
+    let app = app.inner().clone();
+    std::thread::spawn(move || app.reload_engine());
+    Ok(terms)
 }
 
 /// The OS autostart entry is the single source of truth (not stored in config.json).

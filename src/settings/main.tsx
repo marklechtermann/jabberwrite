@@ -14,6 +14,7 @@ type AppInfo = {
   clear_history_on_exit: boolean;
   copy_to_clipboard: boolean;
   sound_cues: boolean;
+  dictionary: string[];
   config_error: string | null;
   status: string;
   shortcut: string;
@@ -177,6 +178,52 @@ function RecordButton() {
   );
 }
 
+/** Terms the recognizer should prefer; saved on every add and remove. */
+function DictionarySection({ terms, onSave }: { terms: string[]; onSave: (terms: string[]) => Promise<boolean> }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    if (!draft.trim()) return;
+    onSave([...terms, draft]).then((ok) => ok && setDraft(""));
+  };
+  return (
+    <section>
+      <h2>Dictionary</h2>
+      <p className="muted">
+        Add names, product terms and jargon that are often recognized wrongly, written the way they should appear, for
+        example "Tauri" or "kubectl". Recognition then prefers these terms.
+      </p>
+      <p className="muted">
+        While the dictionary has terms, recognition takes about three times as long. Adding the first term or removing
+        the last one reloads the speech model, which takes a few seconds.
+      </p>
+      <div className="row">
+        <input
+          className="dictionary-input"
+          value={draft}
+          placeholder="New term"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+        />
+        <button onClick={add} disabled={!draft.trim()}>
+          Add
+        </button>
+      </div>
+      {terms.length === 0 ? (
+        <p className="muted">No terms yet.</p>
+      ) : (
+        <ul className="dictionary">
+          {terms.map((term) => (
+            <li key={term}>
+              <span>{term}</span>
+              <button onClick={() => onSave(terms.filter((t) => t !== term))}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function Link({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <a
@@ -330,10 +377,11 @@ function LicensesSection() {
   );
 }
 
-type Topic = "general" | "history" | "permissions" | "updates" | "licenses" | "about";
+type Topic = "general" | "dictionary" | "history" | "permissions" | "updates" | "licenses" | "about";
 
 const TOPICS: { id: Topic; label: string }[] = [
   { id: "general", label: "General" },
+  { id: "dictionary", label: "Dictionary" },
   { id: "history", label: "History" },
   { id: "permissions", label: "Permissions" },
   { id: "updates", label: "Updates" },
@@ -410,6 +458,18 @@ function Settings() {
     invoke("save_sound_cues", { enabled })
       .then(() => setInfo({ ...info, sound_cues: enabled }))
       .catch((e) => setMessage({ text: String(e), error: true }));
+
+  const saveDictionary = (terms: string[]) =>
+    invoke<string[]>("save_dictionary", { terms })
+      .then((saved) => {
+        setInfo({ ...info, dictionary: saved });
+        setMessage(null);
+        return true;
+      })
+      .catch((e) => {
+        setMessage({ text: String(e), error: true });
+        return false;
+      });
 
   // The checkbox always shows the real OS state, also after a failed toggle.
   const saveAutostart = (enabled: boolean) =>
@@ -502,6 +562,8 @@ function Settings() {
               </label>
             </section>
           )}
+
+          {topic === "dictionary" && <DictionarySection terms={info.dictionary} onSave={saveDictionary} />}
 
           {topic === "history" && (
             <section>

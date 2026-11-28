@@ -20,6 +20,8 @@ Change the shortcut via tray → **Settings…**. There you can also enable **St
 
 If the text landed in the wrong window, tray → **Copy Last Text** puts the most recent recognized text back in the clipboard.
 
+Names, product terms or jargon that come out wrong (e.g. "Superbase" instead of "Supabase") can be added in Settings → **Dictionary**. Recognition then prefers these terms. While the dictionary has terms, recognition takes about three times as long, because it switches from greedy to beam search.
+
 ### Updating
 
 Updates are checked only when you ask: tray → **Check for Updates…**, or **Settings… → Updates**. If a newer release exists, Jabberwrite offers to install it and restarts itself. Updates are signed; the app rejects anything not signed with the project key. Builds from before this feature (and the old `.msi`) must be updated by hand once, using the NSIS installer.
@@ -50,7 +52,9 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
   "model_path": null,
   "clear_history_on_exit": false,
   "copy_to_clipboard": false,
-  "sound_cues": false
+  "sound_cues": false,
+  "dictionary": [],
+  "dictionary_boost": 3.0
 }
 ```
 
@@ -59,9 +63,11 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
 - `clear_history_on_exit`: delete the recognition history when Jabberwrite quits (also in Settings).
 - `copy_to_clipboard`: keep the recognized text in the clipboard after pasting (also in Settings). When `false`, the previous clipboard text is restored; non-text clipboard content (e.g. images) cannot be restored.
 - `sound_cues`: play a short rising chime when recording starts and a falling one when it stops (also in Settings).
+- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`.
+- `dictionary_boost`: how strongly dictionary terms are preferred. Higher values catch more terms but start to replace similar-sounding words.
 
 Every recognized text is also appended to `history.jsonl` in the data directory (`~/.local/share/jabberwrite/` on Linux, `%LOCALAPPDATA%\jabberwrite\` on Windows, `~/Library/Application Support/jabberwrite/` on macOS), one JSON object per line. Settings lists the entries with a Copy button.
-- `model_path`: directory with `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` and `tokens.txt`, to use your own copy of the model.
+- `model_path`: directory with `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` and `tokens.txt`, to use your own copy of the model. The dictionary also needs `bpe.vocab`.
 
 ## Development
 

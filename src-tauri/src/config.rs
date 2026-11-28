@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Hotword boost that helped on test clips without changing other words (ADR 0011).
+pub const DEFAULT_DICTIONARY_BOOST: f32 = 3.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -20,6 +23,12 @@ pub struct Config {
     pub copy_to_clipboard: bool,
     /// Play a short sound when a recording starts and stops.
     pub sound_cues: bool,
+    /// Terms the recognizer should prefer (names, product terms, jargon).
+    /// A non-empty list switches decoding to beam search (ADR 0011).
+    pub dictionary: Vec<String>,
+    /// How strongly dictionary terms are preferred. Too high replaces
+    /// similar-sounding words. Read when the model loads.
+    pub dictionary_boost: f32,
 }
 
 impl Default for Config {
@@ -32,6 +41,8 @@ impl Default for Config {
                 clear_history_on_exit: false,
                 copy_to_clipboard: false,
                 sound_cues: false,
+                dictionary: Vec::new(),
+                dictionary_boost: DEFAULT_DICTIONARY_BOOST,
             }
         } else {
             Config {
@@ -41,6 +52,8 @@ impl Default for Config {
                 clear_history_on_exit: false,
                 copy_to_clipboard: false,
                 sound_cues: false,
+                dictionary: Vec::new(),
+                dictionary_boost: DEFAULT_DICTIONARY_BOOST,
             }
         }
     }
