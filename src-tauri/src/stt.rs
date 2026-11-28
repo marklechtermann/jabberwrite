@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
+use crate::dictionary::Entry;
+
 /// Pinned ONNX INT8 release of Orukeet on Hugging Face.
 const MODEL_URL: &str = "https://huggingface.co/oruk/orukeet/resolve/55a984d46f68323301837194ce647c702f55facc/onnx/sherpa-onnx-orukeet-v0.1.0-int8.tar.bz2";
 const MODEL_SHA256: &str = "f9191f30178cc9122ce2f023bf9fefafc822028307b0efa4caff645ba3fe8d0a";
@@ -89,12 +91,13 @@ impl Engine {
     }
 
     /// Transcribe mono samples; sherpa-onnx resamples to 16 kHz internally.
-    /// `dictionary` terms are preferred when the engine runs beam search.
+    /// `dictionary` terms are preferred when the engine runs beam search;
+    /// spoken forms are replaced by their terms afterwards (ADR 0012).
     pub fn transcribe(
         &self,
         samples: &[f32],
         sample_rate: u32,
-        dictionary: &[String],
+        dictionary: &[Entry],
     ) -> Result<String, String> {
         let hotwords = if self.hotwords {
             crate::dictionary::hotwords(dictionary)
@@ -112,7 +115,7 @@ impl Engine {
         stream.accept_waveform(sample_rate as i32, samples);
         self.recognizer.decode(&stream);
         let result = stream.get_result().ok_or("transcription failed")?;
-        Ok(result.text.trim().to_string())
+        Ok(crate::dictionary::apply(result.text.trim(), dictionary))
     }
 }
 
@@ -193,22 +196,29 @@ mod tests {
 
     /// Manual check against a real model:
     /// `JABBERWRITE_TEST_MODEL=<dir> JABBERWRITE_TEST_WAV=<file> cargo test -- --ignored --nocapture`
-    /// Set `JABBERWRITE_TEST_DICTIONARY=Term/Other term` to decode with beam search and hotwords.
+    /// Set `JABBERWRITE_TEST_DICTIONARY=Term/Other term=spoken form` to use a
+    /// dictionary; terms without `=` decode with beam search and hotwords.
     #[test]
     #[ignore]
     fn transcribes_wav() {
         let model = std::env::var("JABBERWRITE_TEST_MODEL").expect("JABBERWRITE_TEST_MODEL");
         let wav = std::env::var("JABBERWRITE_TEST_WAV").expect("JABBERWRITE_TEST_WAV");
-        let dictionary: Vec<String> = std::env::var("JABBERWRITE_TEST_DICTIONARY")
+        let dictionary: Vec<Entry> = std::env::var("JABBERWRITE_TEST_DICTIONARY")
             .map(|d| {
                 d.split('/')
                     .filter(|t| !t.is_empty())
-                    .map(String::from)
+                    .map(|t| match t.split_once('=') {
+                        Some((term, spoken)) => Entry {
+                            term: term.into(),
+                            sounds_like: vec![spoken.into()],
+                        },
+                        None => Entry::new(t),
+                    })
                     .collect()
             })
             .unwrap_or_default();
         let decoding = Decoding {
-            beam_search: !dictionary.is_empty(),
+            beam_search: crate::dictionary::needs_beam_search(&dictionary),
             boost: crate::config::DEFAULT_DICTIONARY_BOOST,
         };
         let engine = Engine::load(Path::new(&model), decoding).unwrap();

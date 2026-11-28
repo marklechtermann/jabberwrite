@@ -165,11 +165,12 @@ impl App {
     }
 
     /// Decoding wanted by the current config: beam search only while the
-    /// dictionary has terms, since it is about three times slower (ADR 0011).
+    /// dictionary has hotwords, since it is about three times slower
+    /// (ADR 0011); entries with a spoken form do not need it (ADR 0012).
     fn decoding(&self) -> Decoding {
         let config = self.config.lock().unwrap();
         Decoding {
-            beam_search: !config.dictionary.is_empty(),
+            beam_search: crate::dictionary::needs_beam_search(&config.dictionary),
             boost: config.dictionary_boost,
         }
     }
@@ -399,7 +400,7 @@ pub struct AppInfo {
     clear_history_on_exit: bool,
     copy_to_clipboard: bool,
     sound_cues: bool,
-    dictionary: Vec<String>,
+    dictionary: Vec<crate::dictionary::Entry>,
     config_error: Option<String>,
     status: String,
     shortcut: String,
@@ -487,10 +488,13 @@ pub fn save_sound_cues(app: State, enabled: bool) -> Result<(), String> {
 }
 
 /// Validate and persist the dictionary; returns the normalized list.
-/// Switching between an empty and a non-empty list reloads the model in the
-/// background (ADR 0011).
+/// Gaining the first hotword or losing the last one reloads the model in the
+/// background (ADR 0011, 0012).
 #[tauri::command]
-pub fn save_dictionary(app: State, terms: Vec<String>) -> Result<Vec<String>, String> {
+pub fn save_dictionary(
+    app: State,
+    terms: Vec<crate::dictionary::Entry>,
+) -> Result<Vec<crate::dictionary::Entry>, String> {
     if app.config_error.is_some() {
         return Err("The config file is invalid. Fix it by hand and restart.".into());
     }

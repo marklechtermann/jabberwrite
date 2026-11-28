@@ -1,40 +1,127 @@
-//! User dictionary: terms the recognizer should prefer, passed to
-//! sherpa-onnx as hotwords (ADR 0011).
+//! User dictionary. Entries without a spoken form are passed to sherpa-onnx
+//! as hotwords (ADR 0011); entries with one replace that spoken form in the
+//! recognized text (ADR 0012).
+
+use regex::{NoExpand, Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 
 /// Upper bound to keep the per-recording context graph small.
 pub const MAX_TERMS: usize = 500;
 const MAX_TERM_CHARS: usize = 60;
+const MAX_SOUNDS_LIKE: usize = 10;
 
 /// sherpa-onnx separates phrases with `/` and reads words starting with `:`,
 /// `#` or `@` as options; `#` and `@` are also not in the model's vocabulary.
 const RESERVED: [char; 4] = ['/', ':', '#', '@'];
 
-/// Trim a term and collapse inner whitespace; `Err` explains why it is invalid.
-pub fn normalize_term(term: &str) -> Result<String, String> {
-    let term = term.split_whitespace().collect::<Vec<_>>().join(" ");
+/// One dictionary entry. In `config.json` an entry without `sounds_like` is
+/// written as a plain string, so older config files stay valid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "EntryRepr", into = "EntryRepr")]
+pub struct Entry {
+    /// How the term should appear in the text, e.g. "nginx".
+    pub term: String,
+    /// How the recognizer writes the term when spoken, e.g. "engine x".
+    /// Empty: the term is preferred as a hotword instead.
+    pub sounds_like: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum EntryRepr {
+    Term(String),
+    Full {
+        term: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sounds_like: Vec<String>,
+    },
+}
+
+impl From<EntryRepr> for Entry {
+    fn from(repr: EntryRepr) -> Self {
+        match repr {
+            EntryRepr::Term(term) => Entry::new(&term),
+            EntryRepr::Full { term, sounds_like } => Entry { term, sounds_like },
+        }
+    }
+}
+
+impl From<Entry> for EntryRepr {
+    fn from(entry: Entry) -> Self {
+        if entry.sounds_like.is_empty() {
+            EntryRepr::Term(entry.term)
+        } else {
+            EntryRepr::Full {
+                term: entry.term,
+                sounds_like: entry.sounds_like,
+            }
+        }
+    }
+}
+
+impl Entry {
+    pub fn new(term: &str) -> Entry {
+        Entry {
+            term: term.to_string(),
+            sounds_like: Vec::new(),
+        }
+    }
+
+    fn is_hotword(&self) -> bool {
+        self.sounds_like.is_empty()
+    }
+}
+
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn check_length(text: &str) -> Result<(), String> {
+    if text.chars().count() > MAX_TERM_CHARS {
+        return Err(format!(
+            "\"{text}\" is longer than {MAX_TERM_CHARS} characters."
+        ));
+    }
+    Ok(())
+}
+
+/// Trim and collapse whitespace in term and spoken forms; `Err` explains why
+/// the entry is invalid. Only hotwords are limited to sherpa-onnx's
+/// characters, since spoken forms are never passed to the recognizer.
+pub fn normalize_entry(entry: &Entry) -> Result<Entry, String> {
+    let term = collapse(&entry.term);
     if term.is_empty() {
         return Err("A term cannot be empty.".into());
     }
-    if term.chars().count() > MAX_TERM_CHARS {
+    check_length(&term)?;
+    let mut sounds_like: Vec<String> = Vec::new();
+    for spoken in entry.sounds_like.iter().map(|s| collapse(s)) {
+        if spoken.is_empty() || sounds_like.iter().any(|s| s.eq_ignore_ascii_case(&spoken)) {
+            continue;
+        }
+        check_length(&spoken)?;
+        sounds_like.push(spoken);
+    }
+    if sounds_like.len() > MAX_SOUNDS_LIKE {
         return Err(format!(
-            "\"{term}\" is longer than {MAX_TERM_CHARS} characters."
+            "\"{term}\" can have at most {MAX_SOUNDS_LIKE} spoken forms."
         ));
     }
-    if term.contains(RESERVED) {
+    if sounds_like.is_empty() && term.contains(RESERVED) {
         return Err(format!(
-            "\"{term}\" contains / : # or @, which are not supported."
+            "\"{term}\" contains / : # or @, which are only supported with a spoken form."
         ));
     }
-    Ok(term)
+    Ok(Entry { term, sounds_like })
 }
 
-/// Normalize a whole list: drops empty lines and duplicates, keeps the order.
-pub fn normalize(terms: &[String]) -> Result<Vec<String>, String> {
-    let mut out: Vec<String> = Vec::new();
-    for term in terms.iter().filter(|t| !t.trim().is_empty()) {
-        let term = normalize_term(term)?;
-        if !out.contains(&term) {
-            out.push(term);
+/// Normalize a whole list: drops duplicate terms, keeps the order.
+pub fn normalize(entries: &[Entry]) -> Result<Vec<Entry>, String> {
+    let mut out: Vec<Entry> = Vec::new();
+    for entry in entries.iter().filter(|e| !e.term.trim().is_empty()) {
+        let entry = normalize_entry(entry)?;
+        if !out.iter().any(|e| e.term == entry.term) {
+            out.push(entry);
         }
     }
     if out.len() > MAX_TERMS {
@@ -45,51 +132,183 @@ pub fn normalize(terms: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The hotwords string for `create_stream_with_hotwords`. Invalid terms
+/// Beam search is only needed for hotwords; spoken-form entries work with
+/// the faster greedy search (ADR 0012).
+pub fn needs_beam_search(entries: &[Entry]) -> bool {
+    entries.iter().any(Entry::is_hotword)
+}
+
+/// The hotwords string for `create_stream_with_hotwords`. Invalid entries
 /// (e.g. from a hand-edited config.json) are skipped, not passed on.
-pub fn hotwords(terms: &[String]) -> String {
-    terms
+pub fn hotwords(entries: &[Entry]) -> String {
+    entries
         .iter()
-        .filter_map(|t| normalize_term(t).ok())
+        .filter(|e| e.is_hotword())
+        .filter_map(|e| normalize_entry(e).ok())
         .take(MAX_TERMS)
+        .map(|e| e.term)
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// Pattern for a spoken form: whole words, any case, and words separated by
+/// spaces, hyphens or nothing ("engine x" matches "Engine-X" and "EngineX").
+fn pattern(spoken: &str) -> Option<Regex> {
+    let words: Vec<String> = spoken
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .filter(|w| !w.is_empty())
+        .map(regex::escape)
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    let body = words.join(r"[\s\-]*");
+    // \b only makes sense next to a word character; a spoken form may also
+    // start or end with punctuation.
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let start = if is_word(spoken.trim().chars().next()) { r"\b" } else { "" };
+    let end = if is_word(spoken.trim().chars().last()) { r"\b" } else { "" };
+    RegexBuilder::new(&format!("{start}(?:{body}){end}"))
+        .case_insensitive(true)
+        .build()
+        .ok()
+}
+
+/// Replace every spoken form with its term. Longer spoken forms go first, so
+/// "engine x plus" wins over "engine x".
+pub fn apply(text: &str, entries: &[Entry]) -> String {
+    let mut rules: Vec<(&str, &str)> = entries
+        .iter()
+        .flat_map(|e| e.sounds_like.iter().map(|s| (s.as_str(), e.term.as_str())))
+        .collect();
+    if rules.is_empty() {
+        return text.to_string();
+    }
+    rules.sort_by_key(|(spoken, _)| std::cmp::Reverse(spoken.chars().count()));
+    let mut text = text.to_string();
+    for (spoken, term) in rules {
+        if let Some(re) = pattern(spoken) {
+            text = re.replace_all(&text, NoExpand(term)).into_owned();
+        }
+    }
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn strings(terms: &[&str]) -> Vec<String> {
-        terms.iter().map(|t| t.to_string()).collect()
+    fn entries(terms: &[&str]) -> Vec<Entry> {
+        terms.iter().map(|t| Entry::new(t)).collect()
+    }
+
+    fn spoken(term: &str, sounds_like: &[&str]) -> Entry {
+        Entry {
+            term: term.into(),
+            sounds_like: sounds_like.iter().map(|s| s.to_string()).collect(),
+        }
     }
 
     #[test]
     fn normalizes_whitespace_and_duplicates() {
-        let terms = strings(&["  Tauri ", "", "Claude   Code", "Tauri", "tauri"]);
+        let list = entries(&["  Tauri ", "", "Claude   Code", "Tauri", "tauri"]);
         assert_eq!(
-            normalize(&terms).unwrap(),
-            strings(&["Tauri", "Claude Code", "tauri"])
+            normalize(&list).unwrap(),
+            entries(&["Tauri", "Claude Code", "tauri"])
         );
     }
 
     #[test]
-    fn rejects_reserved_characters() {
+    fn normalizes_spoken_forms() {
+        let entry = spoken(" nginx ", &["engine  x", "", "Engine X", "engine-x"]);
+        assert_eq!(
+            normalize_entry(&entry).unwrap(),
+            spoken("nginx", &["engine x", "engine-x"])
+        );
+    }
+
+    #[test]
+    fn rejects_reserved_characters_only_for_hotwords() {
         for term in ["a/b", "localhost:3000", "C#", "@user"] {
-            assert!(normalize_term(term).is_err(), "{term}");
+            assert!(normalize_entry(&Entry::new(term)).is_err(), "{term}");
         }
-        assert!(normalize_term("sherpa-onnx").is_ok());
+        assert!(normalize_entry(&Entry::new("sherpa-onnx")).is_ok());
+        assert!(normalize_entry(&spoken("C#", &["C sharp"])).is_ok());
     }
 
     #[test]
     fn rejects_too_many_terms() {
-        let terms: Vec<String> = (0..=MAX_TERMS).map(|i| format!("term{i}")).collect();
-        assert!(normalize(&terms).is_err());
+        let list: Vec<Entry> = (0..=MAX_TERMS).map(|i| Entry::new(&format!("term{i}"))).collect();
+        assert!(normalize(&list).is_err());
     }
 
     #[test]
-    fn hotwords_skip_invalid_terms() {
-        let terms = strings(&["Jabberwrite", "a/b", " Claude  Code "]);
-        assert_eq!(hotwords(&terms), "Jabberwrite/Claude Code");
+    fn hotwords_skip_invalid_and_spoken_entries() {
+        let list = vec![
+            Entry::new("Jabberwrite"),
+            Entry::new("a/b"),
+            Entry::new(" Claude  Code "),
+            spoken("nginx", &["engine x"]),
+        ];
+        assert_eq!(hotwords(&list), "Jabberwrite/Claude Code");
+    }
+
+    #[test]
+    fn beam_search_only_for_hotwords() {
+        assert!(!needs_beam_search(&[]));
+        assert!(!needs_beam_search(&[spoken("nginx", &["engine x"])]));
+        assert!(needs_beam_search(&[spoken("nginx", &["engine x"]), Entry::new("Tauri")]));
+    }
+
+    #[test]
+    fn replaces_spoken_forms() {
+        let list = vec![spoken("nginx", &["engine x"])];
+        assert_eq!(
+            apply("engine x, Engine X, engine-x und EngineX bei engine x.", &list),
+            "nginx, nginx, nginx und nginx bei nginx."
+        );
+        assert_eq!(apply("engine x engine x", &list), "nginx nginx");
+    }
+
+    #[test]
+    fn replaces_whole_words_only() {
+        let list = vec![spoken("nginx", &["engine x"])];
+        assert_eq!(apply("engine xs", &list), "engine xs");
+        assert_eq!(apply("big engine xx", &list), "big engine xx");
+    }
+
+    #[test]
+    fn longer_spoken_forms_win() {
+        let list = vec![
+            spoken("nginx", &["engine x"]),
+            spoken("nginx Plus", &["engine x plus"]),
+        ];
+        assert_eq!(apply("Mit engine x plus.", &list), "Mit nginx Plus.");
+    }
+
+    #[test]
+    fn term_containing_its_spoken_form() {
+        let list = vec![spoken("engine x Pro", &["engine x"])];
+        assert_eq!(apply("Mit engine x.", &list), "Mit engine x Pro.");
+    }
+
+    #[test]
+    fn replacement_is_literal() {
+        let list = vec![spoken("$1 C#", &["dollar one"])];
+        assert_eq!(apply("say dollar one", &list), "say $1 C#");
+    }
+
+    #[test]
+    fn config_accepts_strings_and_objects() {
+        let json = r#"["Tauri", {"term": "nginx", "sounds_like": ["engine x"]}, {"term": "Vite"}]"#;
+        let list: Vec<Entry> = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            list,
+            vec![Entry::new("Tauri"), spoken("nginx", &["engine x"]), Entry::new("Vite")]
+        );
+        assert_eq!(
+            serde_json::to_string(&list).unwrap(),
+            r#"["Tauri",{"term":"nginx","sounds_like":["engine x"]},"Vite"]"#
+        );
     }
 }

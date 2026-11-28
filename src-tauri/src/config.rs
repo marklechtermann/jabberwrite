@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dictionary::Entry;
+
 /// Hotword boost that helped on test clips without changing other words (ADR 0011).
 pub const DEFAULT_DICTIONARY_BOOST: f32 = 3.0;
 
@@ -24,8 +26,9 @@ pub struct Config {
     /// Play a short sound when a recording starts and stops.
     pub sound_cues: bool,
     /// Terms the recognizer should prefer (names, product terms, jargon).
-    /// A non-empty list switches decoding to beam search (ADR 0011).
-    pub dictionary: Vec<String>,
+    /// Entries without a spoken form switch decoding to beam search
+    /// (ADR 0011); entries with one are replaced in the text (ADR 0012).
+    pub dictionary: Vec<Entry>,
     /// How strongly dictionary terms are preferred. Too high replaces
     /// similar-sounding words. Read when the model loads.
     pub dictionary_boost: f32,

@@ -38,4 +38,4 @@ Control sentences with similar-sounding words ("Tauben", "Hetzer", "hetzen") sta
 - During a reload, two engines are briefly in memory (about 1 GB each).
 - The numbers come from synthetic speech. Real dictations may need a different boost; `dictionary_boost` allows tuning without a release.
 - Tokens are case-sensitive: a term is matched as written. A lowercase term at the start of a sentence may not match.
-- Terms spoken very differently from how they are written may still need a text replacement later (idea "Text post-processing").
+- Terms spoken very differently from how they are written need a text replacement instead: dictionary entries with spoken forms (ADR 0012).

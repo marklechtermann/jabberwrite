@@ -22,6 +22,8 @@ If the text landed in the wrong window, tray → **Copy Last Text** puts the mos
 
 Names, product terms or jargon that come out wrong (e.g. "Superbase" instead of "Supabase") can be added in Settings → **Dictionary**. Recognition then prefers these terms. While the dictionary has terms, recognition takes about three times as long, because it switches from greedy to beam search.
 
+For terms spoken very differently from how they are written, also fill in **Sounds like** with what Jabberwrite writes instead, e.g. "nginx" sounds like "engine x". The spoken form is then replaced by the term, in any case and with or without spaces or hyphens ("Engine X", "engine-x", "EngineX"). Such entries keep the faster greedy search.
+
 ### Updating
 
 Updates are checked only when you ask: tray → **Check for Updates…**, or **Settings… → Updates**. If a newer release exists, Jabberwrite offers to install it and restarts itself. Updates are signed; the app rejects anything not signed with the project key. Builds from before this feature (and the old `.msi`) must be updated by hand once, using the NSIS installer.
@@ -63,7 +65,7 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
 - `clear_history_on_exit`: delete the recognition history when Jabberwrite quits (also in Settings).
 - `copy_to_clipboard`: keep the recognized text in the clipboard after pasting (also in Settings). When `false`, the previous clipboard text is restored; non-text clipboard content (e.g. images) cannot be restored.
 - `sound_cues`: play a short rising chime when recording starts and a falling one when it stops (also in Settings).
-- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`.
+- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`. An entry can also be `{ "term": "nginx", "sounds_like": ["engine x"] }`: every spoken form is replaced by the term after recognition, and such a term may contain any character.
 - `dictionary_boost`: how strongly dictionary terms are preferred. Higher values catch more terms but start to replace similar-sounding words.
 
 Every recognized text is also appended to `history.jsonl` in the data directory (`~/.local/share/jabberwrite/` on Linux, `%LOCALAPPDATA%\jabberwrite\` on Windows, `~/Library/Application Support/jabberwrite/` on macOS), one JSON object per line. Settings lists the entries with a Copy button.

@@ -14,7 +14,7 @@ type AppInfo = {
   clear_history_on_exit: boolean;
   copy_to_clipboard: boolean;
   sound_cues: boolean;
-  dictionary: string[];
+  dictionary: DictionaryEntry[];
   config_error: string | null;
   status: string;
   shortcut: string;
@@ -23,6 +23,12 @@ type AppInfo = {
 };
 
 type HistoryEntry = { time: string; text: string };
+
+/** A plain term (hotword) or a term with the spoken forms it replaces, as stored in config.json. */
+type DictionaryEntry = string | { term: string; sounds_like?: string[] };
+
+const entryTerm = (entry: DictionaryEntry) => (typeof entry === "string" ? entry : entry.term);
+const entrySoundsLike = (entry: DictionaryEntry) => (typeof entry === "string" ? [] : (entry.sounds_like ?? []));
 
 function HistoryItem({ entry }: { entry: HistoryEntry }) {
   const [copied, setCopied] = useState(false);
@@ -178,13 +184,30 @@ function RecordButton() {
   );
 }
 
-/** Terms the recognizer should prefer; saved on every add and remove. */
-function DictionarySection({ terms, onSave }: { terms: string[]; onSave: (terms: string[]) => Promise<boolean> }) {
+/** Terms the recognizer should prefer or spoken forms to replace; saved on every add and remove. */
+function DictionarySection({
+  terms,
+  onSave,
+}: {
+  terms: DictionaryEntry[];
+  onSave: (terms: DictionaryEntry[]) => Promise<boolean>;
+}) {
   const [draft, setDraft] = useState("");
+  const [soundsLike, setSoundsLike] = useState("");
   const add = () => {
     if (!draft.trim()) return;
-    onSave([...terms, draft]).then((ok) => ok && setDraft(""));
+    const spoken = soundsLike
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const entry: DictionaryEntry = spoken.length ? { term: draft, sounds_like: spoken } : draft;
+    onSave([...terms, entry]).then((ok) => {
+      if (!ok) return;
+      setDraft("");
+      setSoundsLike("");
+    });
   };
+  const onEnter = (e: React.KeyboardEvent) => e.key === "Enter" && add();
   return (
     <section>
       <h2>Dictionary</h2>
@@ -193,8 +216,13 @@ function DictionarySection({ terms, onSave }: { terms: string[]; onSave: (terms:
         example "Tauri" or "kubectl". Recognition then prefers these terms.
       </p>
       <p className="muted">
-        While the dictionary has terms, recognition takes about three times as long. Adding the first term or removing
-        the last one reloads the speech model, which takes a few seconds.
+        If a term is spoken very differently from how it is written, also fill in "Sounds like" with what Jabberwrite
+        writes instead, for example "nginx" sounds like "engine x". Separate several spoken forms with commas. Each
+        spoken form is then replaced by the term, in any case and with or without spaces and hyphens.
+      </p>
+      <p className="muted">
+        While the dictionary has terms without "Sounds like", recognition takes about three times as long. Adding the
+        first such term or removing the last one reloads the speech model, which takes a few seconds.
       </p>
       <div className="row">
         <input
@@ -202,7 +230,14 @@ function DictionarySection({ terms, onSave }: { terms: string[]; onSave: (terms:
           value={draft}
           placeholder="New term"
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
+          onKeyDown={onEnter}
+        />
+        <input
+          className="dictionary-input"
+          value={soundsLike}
+          placeholder="Sounds like (optional)"
+          onChange={(e) => setSoundsLike(e.target.value)}
+          onKeyDown={onEnter}
         />
         <button onClick={add} disabled={!draft.trim()}>
           Add
@@ -212,12 +247,19 @@ function DictionarySection({ terms, onSave }: { terms: string[]; onSave: (terms:
         <p className="muted">No terms yet.</p>
       ) : (
         <ul className="dictionary">
-          {terms.map((term) => (
-            <li key={term}>
-              <span>{term}</span>
-              <button onClick={() => onSave(terms.filter((t) => t !== term))}>Remove</button>
-            </li>
-          ))}
+          {terms.map((entry) => {
+            const term = entryTerm(entry);
+            const spoken = entrySoundsLike(entry);
+            return (
+              <li key={term}>
+                <span>
+                  {term}
+                  {spoken.length > 0 && <span className="muted"> ← {spoken.join(", ")}</span>}
+                </span>
+                <button onClick={() => onSave(terms.filter((t) => entryTerm(t) !== term))}>Remove</button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -459,8 +501,8 @@ function Settings() {
       .then(() => setInfo({ ...info, sound_cues: enabled }))
       .catch((e) => setMessage({ text: String(e), error: true }));
 
-  const saveDictionary = (terms: string[]) =>
-    invoke<string[]>("save_dictionary", { terms })
+  const saveDictionary = (terms: DictionaryEntry[]) =>
+    invoke<DictionaryEntry[]>("save_dictionary", { terms })
       .then((saved) => {
         setInfo({ ...info, dictionary: saved });
         setMessage(null);

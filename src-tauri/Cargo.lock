@@ -2257,6 +2257,7 @@ dependencies = [
  "futures-util",
  "gtk",
  "objc2",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",

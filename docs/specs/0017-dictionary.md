@@ -20,7 +20,7 @@ Names, product terms and jargon often come out wrong ("Superbase" instead of "Su
 
 ## Out of scope
 
-Text replacements after recognition, per-term boost, adding terms from the history, import/export, automatic case variants.
+Text replacements after recognition (see spec 0018), per-term boost, adding terms from the history, import/export, automatic case variants.
 
 ## Tasks
 
