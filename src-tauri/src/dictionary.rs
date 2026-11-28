@@ -166,8 +166,16 @@ fn pattern(spoken: &str) -> Option<Regex> {
     // \b only makes sense next to a word character; a spoken form may also
     // start or end with punctuation.
     let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let start = if is_word(spoken.trim().chars().next()) { r"\b" } else { "" };
-    let end = if is_word(spoken.trim().chars().last()) { r"\b" } else { "" };
+    let start = if is_word(spoken.trim().chars().next()) {
+        r"\b"
+    } else {
+        ""
+    };
+    let end = if is_word(spoken.trim().chars().last()) {
+        r"\b"
+    } else {
+        ""
+    };
     RegexBuilder::new(&format!("{start}(?:{body}){end}"))
         .case_insensitive(true)
         .build()
@@ -238,7 +246,9 @@ mod tests {
 
     #[test]
     fn rejects_too_many_terms() {
-        let list: Vec<Entry> = (0..=MAX_TERMS).map(|i| Entry::new(&format!("term{i}"))).collect();
+        let list: Vec<Entry> = (0..=MAX_TERMS)
+            .map(|i| Entry::new(&format!("term{i}")))
+            .collect();
         assert!(normalize(&list).is_err());
     }
 
@@ -257,14 +267,20 @@ mod tests {
     fn beam_search_only_for_hotwords() {
         assert!(!needs_beam_search(&[]));
         assert!(!needs_beam_search(&[spoken("nginx", &["engine x"])]));
-        assert!(needs_beam_search(&[spoken("nginx", &["engine x"]), Entry::new("Tauri")]));
+        assert!(needs_beam_search(&[
+            spoken("nginx", &["engine x"]),
+            Entry::new("Tauri")
+        ]));
     }
 
     #[test]
     fn replaces_spoken_forms() {
         let list = vec![spoken("nginx", &["engine x"])];
         assert_eq!(
-            apply("engine x, Engine X, engine-x und EngineX bei engine x.", &list),
+            apply(
+                "engine x, Engine X, engine-x und EngineX bei engine x.",
+                &list
+            ),
             "nginx, nginx, nginx und nginx bei nginx."
         );
         assert_eq!(apply("engine x engine x", &list), "nginx nginx");
@@ -304,7 +320,11 @@ mod tests {
         let list: Vec<Entry> = serde_json::from_str(json).unwrap();
         assert_eq!(
             list,
-            vec![Entry::new("Tauri"), spoken("nginx", &["engine x"]), Entry::new("Vite")]
+            vec![
+                Entry::new("Tauri"),
+                spoken("nginx", &["engine x"]),
+                Entry::new("Vite")
+            ]
         );
         assert_eq!(
             serde_json::to_string(&list).unwrap(),
