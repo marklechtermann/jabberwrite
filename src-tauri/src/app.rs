@@ -24,6 +24,18 @@ use crate::{overlay, paste};
 /// Recordings shorter than this are treated as accidental taps.
 const MIN_RECORDING_SECS: f32 = 0.3;
 
+/// What happens with the text of a recording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// Hotkey dictation: dictionary applied, logged, pasted.
+    Dictation,
+    /// Test recording from Settings: dictionary applied, logged, not pasted.
+    Test,
+    /// Dictionary wizard: the recognizer's own text, without dictionary and
+    /// not logged, so existing entries do not hide what the model writes.
+    Raw,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Loading,
@@ -49,8 +61,8 @@ pub struct App {
     pub config: Mutex<Config>,
     pub config_error: Option<String>,
     phase: Mutex<Phase>,
-    /// The running recording and whether to paste its text.
-    recording: Mutex<Option<(Recording, bool)>>,
+    /// The running recording and what to do with its text.
+    recording: Mutex<Option<(Recording, Purpose)>>,
     /// Replaced in the background when the decoding changes; a running
     /// recognition keeps its own reference until it is done.
     engine: RwLock<Option<Arc<Engine>>>,
@@ -201,7 +213,7 @@ impl App {
     pub fn toggle(self: &Arc<Self>) {
         let phase = *self.phase.lock().unwrap();
         match phase {
-            Phase::Idle => self.start(true),
+            Phase::Idle => self.start(Purpose::Dictation),
             Phase::Recording => {
                 self.stop();
             }
@@ -209,16 +221,16 @@ impl App {
         }
     }
 
-    /// Start recording if idle. With `paste`, the text is pasted into the
-    /// focused window when the recording stops.
-    pub fn start(self: &Arc<Self>, paste: bool) {
+    /// Start recording if idle; `purpose` decides what happens with the text
+    /// when the recording stops.
+    pub fn start(self: &Arc<Self>, purpose: Purpose) {
         let mut phase = self.phase.lock().unwrap();
         if self.updating.load(Ordering::SeqCst) || *phase != Phase::Idle {
             return;
         }
         match Recording::start() {
             Ok(rec) => {
-                *self.recording.lock().unwrap() = Some((rec, paste));
+                *self.recording.lock().unwrap() = Some((rec, purpose));
                 *phase = Phase::Recording;
                 overlay::show(&self.handle, overlay::State::Recording);
                 self.cue(Cue::Start);
@@ -234,15 +246,19 @@ impl App {
         if *phase != Phase::Recording {
             return None;
         }
-        let (rec, paste) = self.recording.lock().unwrap().take()?;
+        let (rec, purpose) = self.recording.lock().unwrap().take()?;
         *phase = Phase::Processing;
         overlay::show(&self.handle, overlay::State::Processing);
         let app = self.clone();
-        Some(std::thread::spawn(move || app.finish(rec, paste)))
+        Some(std::thread::spawn(move || app.finish(rec, purpose)))
     }
 
-    fn finish(self: &Arc<Self>, rec: Recording, paste: bool) -> Result<Option<String>, String> {
-        let result = self.transcribe(rec, paste);
+    fn finish(
+        self: &Arc<Self>,
+        rec: Recording,
+        purpose: Purpose,
+    ) -> Result<Option<String>, String> {
+        let result = self.transcribe(rec, purpose);
         *self.phase.lock().unwrap() = Phase::Idle;
         match &result {
             Ok(_) => overlay::hide(&self.handle),
@@ -251,7 +267,7 @@ impl App {
         result
     }
 
-    fn transcribe(&self, rec: Recording, paste: bool) -> Result<Option<String>, String> {
+    fn transcribe(&self, rec: Recording, purpose: Purpose) -> Result<Option<String>, String> {
         let audio = rec.stop();
         // After the microphone is closed, so the cue is not recorded.
         self.cue(Cue::Stop);
@@ -264,7 +280,10 @@ impl App {
         }
         let engine = self.engine.read().unwrap().clone();
         let engine = engine.ok_or("model not loaded")?;
-        let dictionary = self.config.lock().unwrap().dictionary.clone();
+        let dictionary = match purpose {
+            Purpose::Raw => Vec::new(),
+            Purpose::Dictation | Purpose::Test => self.config.lock().unwrap().dictionary.clone(),
+        };
         let started = std::time::Instant::now();
         let text = engine.transcribe(&audio.samples, audio.sample_rate, &dictionary)?;
         tracing::info!(
@@ -275,6 +294,9 @@ impl App {
         if text.is_empty() {
             return Ok(None);
         }
+        if purpose == Purpose::Raw {
+            return Ok(Some(text));
+        }
 
         // Logged before pasting so the text survives a failed paste.
         match self.history.append(&text) {
@@ -284,7 +306,7 @@ impl App {
             Err(e) => tracing::error!("{e}"),
         }
 
-        if paste {
+        if purpose == Purpose::Dictation {
             self.paste_text(&text)?;
         }
         Ok(Some(text))
@@ -549,9 +571,22 @@ pub fn copy_text(app: State, text: String) -> Result<(), String> {
 }
 
 /// Start a test recording from the settings window; its text is not pasted.
+/// With `raw` (dictionary wizard), the text is neither changed by the
+/// dictionary nor logged.
 #[tauri::command]
-pub fn record_start(app: State) {
-    app.start(false);
+pub fn record_start(app: State, raw: Option<bool>) {
+    app.start(if raw.unwrap_or(false) {
+        Purpose::Raw
+    } else {
+        Purpose::Test
+    });
+}
+
+/// Apply the spoken forms of `terms` (a draft dictionary) to `text`; the
+/// wizard's test area uses it before the draft is saved.
+#[tauri::command]
+pub fn apply_dictionary(text: String, terms: Vec<crate::dictionary::Entry>) -> String {
+    crate::dictionary::apply(&text, &terms)
 }
 
 /// Stop the test recording and return the recognized text.
