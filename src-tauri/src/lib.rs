@@ -3,6 +3,7 @@ mod audio;
 mod config;
 mod cue;
 mod dictionary;
+mod endpoint;
 mod history;
 mod hotkey;
 mod keys;
@@ -83,6 +84,8 @@ pub fn run() {
             app::set_hotkey_paused,
             app::record_start,
             app::record_stop,
+            app::record_take,
+            app::record_take_cancel,
             app::apply_dictionary,
             app::open_path,
             app::history,

@@ -29,6 +29,8 @@ impl Audio {
 pub struct Recording {
     stop: mpsc::Sender<()>,
     done: mpsc::Receiver<Result<Audio, String>>,
+    buffer: Arc<Mutex<Vec<f32>>>,
+    sample_rate: u32,
 }
 
 impl Recording {
@@ -47,7 +49,7 @@ impl Recording {
                         return;
                     }
                 };
-                let _ = ready_tx.send(Ok(()));
+                let _ = ready_tx.send(Ok((buffer.clone(), sample_rate)));
                 let _ = stop_rx.recv();
                 drop(stream);
                 let samples = std::mem::take(&mut *buffer.lock().unwrap());
@@ -57,11 +59,23 @@ impl Recording {
                 }));
             })
             .map_err(|e| e.to_string())?;
-        ready_rx.recv().map_err(|e| e.to_string())??;
+        let (buffer, sample_rate) = ready_rx.recv().map_err(|e| e.to_string())??;
         Ok(Recording {
             stop: stop_tx,
             done: done_rx,
+            buffer,
+            sample_rate,
         })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// The samples recorded so far, from index `start` on.
+    pub fn samples_since(&self, start: usize) -> Vec<f32> {
+        let buffer = self.buffer.lock().unwrap();
+        buffer.get(start..).map(<[f32]>::to_vec).unwrap_or_default()
     }
 
     pub fn stop(self) -> Result<Audio, String> {

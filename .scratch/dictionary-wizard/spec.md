@@ -1,6 +1,6 @@
 # Dictionary wizard: learn spoken forms by recording a term
 
-Status: done
+Status: done (UI replaced by .scratch/dictionary-rework/spec.md)
 
 A guided dialog in Settings → Dictionary. The user types a term, speaks it several times, picks which of the recognized variants become spoken forms (`sounds_like`, ADR 0012), tries the result in a test area and saves.
 
