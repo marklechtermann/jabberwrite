@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./settings.css";
+import { type DictionaryEntry, entrySoundsLike, entryTerm } from "./dictionary";
+import { DictionaryWizard } from "./DictionaryWizard";
 
 type AppInfo = {
   version: string;
@@ -23,12 +25,6 @@ type AppInfo = {
 };
 
 type HistoryEntry = { time: string; text: string };
-
-/** A plain term (hotword) or a term with the spoken forms it replaces, as stored in config.json. */
-type DictionaryEntry = string | { term: string; sounds_like?: string[] };
-
-const entryTerm = (entry: DictionaryEntry) => (typeof entry === "string" ? entry : entry.term);
-const entrySoundsLike = (entry: DictionaryEntry) => (typeof entry === "string" ? [] : (entry.sounds_like ?? []));
 
 function HistoryItem({ entry }: { entry: HistoryEntry }) {
   const [copied, setCopied] = useState(false);
@@ -190,10 +186,12 @@ function DictionarySection({
   onSave,
 }: {
   terms: DictionaryEntry[];
-  onSave: (terms: DictionaryEntry[]) => Promise<boolean>;
+  onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
 }) {
   const [draft, setDraft] = useState("");
   const [soundsLike, setSoundsLike] = useState("");
+  // The term the wizard is open for; "" opens it empty.
+  const [wizard, setWizard] = useState<string | null>(null);
   const add = () => {
     if (!draft.trim()) return;
     const spoken = soundsLike
@@ -201,8 +199,8 @@ function DictionarySection({
       .map((s) => s.trim())
       .filter(Boolean);
     const entry: DictionaryEntry = spoken.length ? { term: draft, sounds_like: spoken } : draft;
-    onSave([...terms, entry]).then((ok) => {
-      if (!ok) return;
+    onSave([...terms, entry]).then((result) => {
+      if (result !== true) return;
       setDraft("");
       setSoundsLike("");
     });
@@ -224,6 +222,10 @@ function DictionarySection({
         While the dictionary has terms without "Sounds like", recognition takes about three times as long. Adding the
         first such term or removing the last one reloads the speech model, which takes a few seconds.
       </p>
+      <p className="muted">
+        Not sure what Jabberwrite writes for a term? The wizard records you saying it a few times and turns the results
+        into spoken forms. "Train" does the same for an existing term.
+      </p>
       <div className="row">
         <input
           className="dictionary-input"
@@ -242,6 +244,7 @@ function DictionarySection({
         <button onClick={add} disabled={!draft.trim()}>
           Add
         </button>
+        <button onClick={() => setWizard("")}>Wizard…</button>
       </div>
       {terms.length === 0 ? (
         <p className="muted">No terms yet.</p>
@@ -256,11 +259,22 @@ function DictionarySection({
                   {term}
                   {spoken.length > 0 && <span className="muted"> ← {spoken.join(", ")}</span>}
                 </span>
-                <button onClick={() => onSave(terms.filter((t) => entryTerm(t) !== term))}>Remove</button>
+                <span className="row-actions">
+                  <button onClick={() => setWizard(term)}>Train</button>
+                  <button onClick={() => onSave(terms.filter((t) => entryTerm(t) !== term))}>Remove</button>
+                </span>
               </li>
             );
           })}
         </ul>
+      )}
+      {wizard !== null && (
+        <DictionaryWizard
+          dictionary={terms}
+          initialTerm={wizard}
+          onSave={onSave}
+          onClose={() => setWizard(null)}
+        />
       )}
     </section>
   );
@@ -503,14 +517,14 @@ function Settings() {
 
   const saveDictionary = (terms: DictionaryEntry[]) =>
     invoke<DictionaryEntry[]>("save_dictionary", { terms })
-      .then((saved) => {
+      .then((saved): true => {
         setInfo({ ...info, dictionary: saved });
         setMessage(null);
         return true;
       })
       .catch((e) => {
         setMessage({ text: String(e), error: true });
-        return false;
+        return String(e);
       });
 
   // The checkbox always shows the real OS state, also after a failed toggle.

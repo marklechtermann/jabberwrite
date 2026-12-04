@@ -83,6 +83,7 @@ pub fn run() {
             app::set_hotkey_paused,
             app::record_start,
             app::record_stop,
+            app::apply_dictionary,
             app::open_path,
             app::history,
             app::clear_history,

@@ -24,6 +24,8 @@ Names, product terms or jargon that come out wrong (e.g. "Superbase" instead of 
 
 For terms spoken very differently from how they are written, also fill in **Sounds like** with what Jabberwrite writes instead, e.g. "nginx" sounds like "engine x". The spoken form is then replaced by the term, in any case and with or without spaces or hyphens ("Engine X", "engine-x", "EngineX"). Such entries keep the faster greedy search.
 
+Not sure what Jabberwrite writes for a term? Click **Wizard…** (or **Train** on an existing term): type the term, say it about five times, and the wizard lists what was recognized. Checked variants become spoken forms of the term. A test step lets you try the result before saving; variants that still miss can be added there. Uncheck ordinary words, since every spoken form is replaced wherever it appears.
+
 ### Updating
 
 Updates are checked only when you ask: tray → **Check for Updates…**, or **Settings… → Updates**. If a newer release exists, Jabberwrite offers to install it and restarts itself. Updates are signed; the app rejects anything not signed with the project key. Builds from before this feature (and the old `.msi`) must be updated by hand once, using the NSIS installer.
