@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// Upper bound to keep the per-recording context graph small.
 pub const MAX_TERMS: usize = 500;
 const MAX_TERM_CHARS: usize = 60;
-const MAX_SOUNDS_LIKE: usize = 10;
+const MAX_SOUNDS_LIKE: usize = 30;
 
 /// sherpa-onnx separates phrases with `/` and reads words starting with `:`,
 /// `#` or `@` as options; `#` and `@` are also not in the model's vocabulary.
@@ -76,6 +76,16 @@ fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Spoken forms that match the same text: any case, and spaces, hyphens or
+/// nothing between words ("D Space", "d-space", "DSpace").
+fn key(spoken: &str) -> String {
+    spoken
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 fn check_length(text: &str) -> Result<(), String> {
     if text.chars().count() > MAX_TERM_CHARS {
         return Err(format!(
@@ -96,7 +106,7 @@ pub fn normalize_entry(entry: &Entry) -> Result<Entry, String> {
     check_length(&term)?;
     let mut sounds_like: Vec<String> = Vec::new();
     for spoken in entry.sounds_like.iter().map(|s| collapse(s)) {
-        if spoken.is_empty() || sounds_like.iter().any(|s| s.eq_ignore_ascii_case(&spoken)) {
+        if spoken.is_empty() || sounds_like.iter().any(|s| key(s) == key(&spoken)) {
             continue;
         }
         check_length(&spoken)?;
@@ -115,14 +125,27 @@ pub fn normalize_entry(entry: &Entry) -> Result<Entry, String> {
     Ok(Entry { term, sounds_like })
 }
 
-/// Normalize a whole list: drops duplicate terms, keeps the order.
+/// Normalize a whole list: drops duplicate terms, keeps the order. A spoken
+/// form may belong to only one term.
 pub fn normalize(entries: &[Entry]) -> Result<Vec<Entry>, String> {
     let mut out: Vec<Entry> = Vec::new();
     for entry in entries.iter().filter(|e| !e.term.trim().is_empty()) {
         let entry = normalize_entry(entry)?;
-        if !out.iter().any(|e| e.term == entry.term) {
-            out.push(entry);
+        if out.iter().any(|e| e.term == entry.term) {
+            continue;
         }
+        for spoken in &entry.sounds_like {
+            if let Some(other) = out
+                .iter()
+                .find(|e| e.sounds_like.iter().any(|s| key(s) == key(spoken)))
+            {
+                return Err(format!(
+                    "\"{spoken}\" is already listed for \"{}\".",
+                    other.term
+                ));
+            }
+        }
+        out.push(entry);
     }
     if out.len() > MAX_TERMS {
         return Err(format!(
@@ -228,11 +251,41 @@ mod tests {
 
     #[test]
     fn normalizes_spoken_forms() {
-        let entry = spoken(" nginx ", &["engine  x", "", "Engine X", "engine-x"]);
+        let entry = spoken(
+            " nginx ",
+            &["engine  x", "", "Engine X", "engine-x", "engine y"],
+        );
         assert_eq!(
             normalize_entry(&entry).unwrap(),
-            spoken("nginx", &["engine x", "engine-x"])
+            spoken("nginx", &["engine x", "engine y"])
         );
+    }
+
+    #[test]
+    fn one_spoken_form_belongs_to_one_term() {
+        let list = vec![
+            spoken("dSPACE", &["D Space"]),
+            spoken("Despace", &["d-space"]),
+        ];
+        assert_eq!(
+            normalize(&list).unwrap_err(),
+            "\"d-space\" is already listed for \"dSPACE\"."
+        );
+    }
+
+    #[test]
+    fn several_spoken_forms_for_one_term() {
+        let list = vec![spoken("dSPACE", &["D space", "p space", "die space"])];
+        assert_eq!(
+            apply("Wir nutzen die space und P Space und D-Space.", &list),
+            "Wir nutzen dSPACE und dSPACE und dSPACE."
+        );
+    }
+
+    #[test]
+    fn case_variant_of_the_term_is_a_spoken_form() {
+        let list = vec![spoken("dSPACE", &["dspace"])];
+        assert_eq!(apply("DSpace and dspace", &list), "dSPACE and dSPACE");
     }
 
     #[test]

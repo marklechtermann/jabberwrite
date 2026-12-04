@@ -411,17 +411,8 @@ a {
   box-sizing: border-box;
 }
 
-.variants label.check input[type="checkbox"] {
-  flex-shrink: 0;
-}
-
-.variant-note {
-  flex-shrink: 0;
-  font-size: 12px;
-}
-
 .tests .test-row {
-  display: block;
+  padding: 6px 4px 6px 10px;
 }
 
 .tests mark {
@@ -436,5 +427,177 @@ a {
 }
 
 .spacer {
+  flex: 1;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+
+button.primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+textarea.dictionary-input {
+  resize: vertical;
+}
+
+/* Dictionary page */
+
+.entry-editor {
+  margin: 8px 0;
+}
+
+.entry-editor.editing {
+  flex: 1;
+  margin: 2px 0;
+}
+
+.entry-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.entry-fields .dictionary-input:first-child {
+  flex: 1 1 140px;
+}
+
+.entry-fields .dictionary-input:nth-child(2) {
+  flex: 3 1 220px;
+}
+
+.entries .entry-term {
+  flex: 0 0 30%;
+  font-weight: 600;
+}
+
+.entries .entry-forms {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Wizard */
+
+.term {
+  color: var(--accent);
+}
+
+.take-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.take-count {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.take-dots {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.take-dots li {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+}
+
+.take-dots li.active {
+  border-color: var(--accent);
+}
+
+.take-dots li.done {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.listening {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.listening-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.listening.waiting .listening-dot,
+.listening.speaking .listening-dot {
+  background: var(--error);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.listening.recognizing .listening-dot {
+  background: var(--accent);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.listening-label {
+  min-width: 100px;
+}
+
+.level {
+  flex: 1;
+  max-width: 200px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.level span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 60ms linear;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.chip {
+  border-radius: 999px;
+  white-space: normal;
+}
+
+.chip.included {
+  border-color: var(--accent);
+}
+
+.chip:disabled {
+  opacity: 0.7;
+}
+
+.try-row {
+  margin-top: 8px;
+}
+
+.try-row .listening {
   flex: 1;
 }

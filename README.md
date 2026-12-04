@@ -20,11 +20,11 @@ Change the shortcut via tray → **Settings…**. There you can also enable **St
 
 If the text landed in the wrong window, tray → **Copy Last Text** puts the most recent recognized text back in the clipboard.
 
-Names, product terms or jargon that come out wrong (e.g. "Superbase" instead of "Supabase") can be added in Settings → **Dictionary**. Recognition then prefers these terms. While the dictionary has terms, recognition takes about three times as long, because it switches from greedy to beam search.
+Words that come out wrong can be fixed in Settings → **Dictionary**. Enter the correct spelling and what Jabberwrite writes instead, several forms separated by commas, e.g. **dSPACE** ← `D space, p space, die space`. Every form is replaced by the correct spelling after recognition, in any case and with or without spaces or hyphens ("D Space", "d-space", "DSpace"). Entries can be edited and removed in the list.
 
-For terms spoken very differently from how they are written, also fill in **Sounds like** with what Jabberwrite writes instead, e.g. "nginx" sounds like "engine x". The spoken form is then replaced by the term, in any case and with or without spaces or hyphens ("Engine X", "engine-x", "EngineX"). Such entries keep the faster greedy search.
+Not sure what Jabberwrite writes? Click **Learn a word…** (or **Learn** on an existing entry): type the correct spelling, then just say the word five times, pausing after each one. Jabberwrite notices the pause by itself, so no clicking is needed. Afterwards you see what was heard, can edit the comma-separated list, try it out and save. Leave out ordinary words, since every form is replaced wherever it appears.
 
-Not sure what Jabberwrite writes for a term? Click **Wizard…** (or **Train** on an existing term): type the term, say it about five times, and the wizard lists what was recognized. Checked variants become spoken forms of the term. A test step lets you try the result before saving; variants that still miss can be added there. Uncheck ordinary words, since every spoken form is replaced wherever it appears.
+An entry without forms is a *hotword*: recognition prefers it as written (e.g. "Supabase" instead of "Superbase"). While the dictionary has hotwords, recognition takes about three times as long, because it switches from greedy to beam search.
 
 ### Updating
 
@@ -67,7 +67,7 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
 - `clear_history_on_exit`: delete the recognition history when Jabberwrite quits (also in Settings).
 - `copy_to_clipboard`: keep the recognized text in the clipboard after pasting (also in Settings). When `false`, the previous clipboard text is restored; non-text clipboard content (e.g. images) cannot be restored.
 - `sound_cues`: play a short rising chime when recording starts and a falling one when it stops (also in Settings).
-- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`. An entry can also be `{ "term": "nginx", "sounds_like": ["engine x"] }`: every spoken form is replaced by the term after recognition, and such a term may contain any character.
+- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`. An entry can also be `{ "term": "dSPACE", "sounds_like": ["D space", "die space"] }`: every spoken form is replaced by the term after recognition, and such a term may contain any character. A spoken form may belong to only one term.
 - `dictionary_boost`: how strongly dictionary terms are preferred. Higher values catch more terms but start to replace similar-sounding words.
 
 Every recognized text is also appended to `history.jsonl` in the data directory (`~/.local/share/jabberwrite/` on Linux, `%LOCALAPPDATA%\jabberwrite\` on Windows, `~/Library/Application Support/jabberwrite/` on macOS), one JSON object per line. Settings lists the entries with a Copy button.

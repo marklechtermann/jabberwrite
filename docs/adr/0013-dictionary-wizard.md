@@ -22,3 +22,4 @@ Spoken forms (ADR 0012) need the user to know what the recognizer writes for a t
 
 - The term is spoken alone; inside a sentence the model may write it differently. The test step allows sentences, and a missed test result can be added as a further spoken form.
 - Spoken forms the user leaves checked are replaced everywhere, including ordinary words. The wizard says so; it has no word list to detect them.
+- Takes, the review and the "correct" rule were changed by ADR 0014 (hands-free takes, comma-separated review).

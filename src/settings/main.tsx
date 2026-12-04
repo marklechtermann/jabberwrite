@@ -4,7 +4,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./settings.css";
-import { type DictionaryEntry, entrySoundsLike, entryTerm } from "./dictionary";
+import {
+  type DictionaryEntry,
+  entrySoundsLike,
+  entryTerm,
+  formatForms,
+  parseForms,
+  upsertEntry,
+} from "./dictionary";
 import { DictionaryWizard } from "./DictionaryWizard";
 
 type AppInfo = {
@@ -180,7 +187,78 @@ function RecordButton() {
   );
 }
 
-/** Terms the recognizer should prefer or spoken forms to replace; saved on every add and remove. */
+/**
+ * Correct spelling plus what it is recognized as, comma-separated. Used for new entries and for
+ * editing one in place.
+ */
+function EntryEditor({
+  dictionary,
+  original,
+  onSave,
+  onDone,
+}: {
+  dictionary: DictionaryEntry[];
+  /** The entry being edited; null adds a new one. */
+  original: string | null;
+  onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
+  onDone?: () => void;
+}) {
+  const entry = original === null ? undefined : dictionary.find((e) => entryTerm(e) === original);
+  const [term, setTerm] = useState(entry ? entryTerm(entry) : "");
+  const [forms, setForms] = useState(entry ? formatForms(entrySoundsLike(entry)) : "");
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    if (!term.trim()) return;
+    const updated = upsertEntry(dictionary, original, term, parseForms(forms));
+    if (typeof updated === "string") return setError(updated);
+    setError(null);
+    onSave(updated).then((result) => {
+      if (result !== true) return;
+      setTerm("");
+      setForms("");
+      onDone?.();
+    });
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") submit();
+    if (e.key === "Escape" && onDone) {
+      e.stopPropagation();
+      onDone();
+    }
+  };
+  return (
+    <div className={original === null ? "entry-editor" : "entry-editor editing"}>
+      <div className="entry-fields">
+        <input
+          className="dictionary-input"
+          value={term}
+          autoFocus={original !== null}
+          placeholder="Correct spelling, e.g. dSPACE"
+          aria-label="Correct spelling"
+          onChange={(e) => setTerm(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <input
+          className="dictionary-input"
+          value={forms}
+          placeholder="Recognized as, e.g. D space, p space, die space"
+          aria-label="Recognized as (comma-separated)"
+          onChange={(e) => setForms(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <span className="row-actions">
+          <button className="primary" onClick={submit} disabled={!term.trim()}>
+            {original === null ? "Add" : "Save"}
+          </button>
+          {onDone && <button onClick={onDone}>Cancel</button>}
+        </span>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/** Words Jabberwrite gets wrong and how to fix them; saved on every change. */
 function DictionarySection({
   terms,
   onSave,
@@ -188,79 +266,58 @@ function DictionarySection({
   terms: DictionaryEntry[];
   onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
 }) {
-  const [draft, setDraft] = useState("");
-  const [soundsLike, setSoundsLike] = useState("");
   // The term the wizard is open for; "" opens it empty.
   const [wizard, setWizard] = useState<string | null>(null);
-  const add = () => {
-    if (!draft.trim()) return;
-    const spoken = soundsLike
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const entry: DictionaryEntry = spoken.length ? { term: draft, sounds_like: spoken } : draft;
-    onSave([...terms, entry]).then((result) => {
-      if (result !== true) return;
-      setDraft("");
-      setSoundsLike("");
-    });
-  };
-  const onEnter = (e: React.KeyboardEvent) => e.key === "Enter" && add();
+  const [editing, setEditing] = useState<string | null>(null);
   return (
     <section>
       <h2>Dictionary</h2>
       <p className="muted">
-        Add names, product terms and jargon that are often recognized wrongly, written the way they should appear, for
-        example "Tauri" or "kubectl". Recognition then prefers these terms.
-      </p>
-      <p className="muted">
-        If a term is spoken very differently from how it is written, also fill in "Sounds like" with what Jabberwrite
-        writes instead, for example "nginx" sounds like "engine x". Separate several spoken forms with commas. Each
-        spoken form is then replaced by the term, in any case and with or without spaces and hyphens.
-      </p>
-      <p className="muted">
-        While the dictionary has terms without "Sounds like", recognition takes about three times as long. Adding the
-        first such term or removing the last one reloads the speech model, which takes a few seconds.
-      </p>
-      <p className="muted">
-        Not sure what Jabberwrite writes for a term? The wizard records you saying it a few times and turns the results
-        into spoken forms. "Train" does the same for an existing term.
+        Words Jabberwrite gets wrong: enter the correct spelling and what it is recognized as instead. Separate several
+        wrong forms with commas, for example <strong>dSPACE</strong> ← D space, p space, die space. Every form is
+        replaced by the correct spelling, in any case and with or without spaces or hyphens, so leave out ordinary
+        words.
       </p>
       <div className="row">
-        <input
-          className="dictionary-input"
-          value={draft}
-          placeholder="New term"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onEnter}
-        />
-        <input
-          className="dictionary-input"
-          value={soundsLike}
-          placeholder="Sounds like (optional)"
-          onChange={(e) => setSoundsLike(e.target.value)}
-          onKeyDown={onEnter}
-        />
-        <button onClick={add} disabled={!draft.trim()}>
-          Add
+        <button className="primary" onClick={() => setWizard("")}>
+          Learn a word…
         </button>
-        <button onClick={() => setWizard("")}>Wizard…</button>
+        <span className="muted">Say the word five times; Jabberwrite collects what it hears.</span>
       </div>
+      <EntryEditor dictionary={terms} original={null} onSave={onSave} />
       {terms.length === 0 ? (
-        <p className="muted">No terms yet.</p>
+        <p className="muted">No words yet.</p>
       ) : (
-        <ul className="dictionary">
+        <ul className="dictionary entries">
           {terms.map((entry) => {
             const term = entryTerm(entry);
             const spoken = entrySoundsLike(entry);
+            if (editing === term)
+              return (
+                <li key={term}>
+                  <EntryEditor dictionary={terms} original={term} onSave={onSave} onDone={() => setEditing(null)} />
+                </li>
+              );
             return (
               <li key={term}>
-                <span>
-                  {term}
-                  {spoken.length > 0 && <span className="muted"> ← {spoken.join(", ")}</span>}
+                <span className="entry-term">{term}</span>
+                <span className="entry-forms">
+                  {spoken.length > 0 ? (
+                    <>
+                      <span className="muted">← </span>
+                      {spoken.join(", ")}
+                    </>
+                  ) : (
+                    <span className="muted" title="Recognition prefers this word; slower, see below">
+                      hotword
+                    </span>
+                  )}
                 </span>
                 <span className="row-actions">
-                  <button onClick={() => setWizard(term)}>Train</button>
+                  <button onClick={() => setEditing(term)}>Edit</button>
+                  <button onClick={() => setWizard(term)} title="Say it a few times to collect more forms">
+                    Learn
+                  </button>
                   <button onClick={() => onSave(terms.filter((t) => entryTerm(t) !== term))}>Remove</button>
                 </span>
               </li>
@@ -268,6 +325,11 @@ function DictionarySection({
           })}
         </ul>
       )}
+      <p className="muted">
+        A word without "recognized as" is a hotword: recognition prefers it as written, but takes about three times as
+        long while the dictionary has hotwords. Adding the first or removing the last one reloads the speech model,
+        which takes a few seconds.
+      </p>
       {wizard !== null && (
         <DictionaryWizard
           dictionary={terms}

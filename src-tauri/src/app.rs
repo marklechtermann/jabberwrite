@@ -31,9 +31,34 @@ pub enum Purpose {
     Dictation,
     /// Test recording from Settings: dictionary applied, logged, not pasted.
     Test,
-    /// Dictionary wizard: the recognizer's own text, without dictionary and
-    /// not logged, so existing entries do not hide what the model writes.
+    /// Dictionary wizard take: the recognizer's own text, without dictionary
+    /// and not logged, so existing entries do not hide what the model writes.
+    /// No overlay and no sound cues: the wizard shows the state itself, and
+    /// the start cue would be heard as speech (ADR 0014).
     Raw,
+}
+
+/// Outcome of a hands-free wizard take.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Take {
+    /// The recognizer's raw text.
+    Text { text: String },
+    /// Speech was heard, but nothing was recognized.
+    Empty,
+    /// Nothing was said before the take gave up.
+    NoSpeech,
+    /// Cancelled by the wizard.
+    Cancelled,
+}
+
+/// Progress of a running take, emitted as `take` to the settings window.
+#[derive(Clone, Serialize)]
+struct TakeProgress {
+    /// "waiting", "speaking" or "recognizing".
+    state: &'static str,
+    /// RMS of the last audio frame.
+    level: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +99,9 @@ pub struct App {
     tray: OnceLock<(TrayIcon, MenuItem<Wry>)>,
     pub update: update::State,
     updating: AtomicBool,
+    /// A hands-free take is running; `take_cancel` ends it.
+    taking: AtomicBool,
+    take_cancel: AtomicBool,
 }
 
 impl App {
@@ -99,6 +127,8 @@ impl App {
             tray: OnceLock::new(),
             update: update::State::default(),
             updating: AtomicBool::new(false),
+            taking: AtomicBool::new(false),
+            take_cancel: AtomicBool::new(false),
         }
     }
 
@@ -232,8 +262,10 @@ impl App {
             Ok(rec) => {
                 *self.recording.lock().unwrap() = Some((rec, purpose));
                 *phase = Phase::Recording;
-                overlay::show(&self.handle, overlay::State::Recording);
-                self.cue(Cue::Start);
+                if purpose != Purpose::Raw {
+                    overlay::show(&self.handle, overlay::State::Recording);
+                    self.cue(Cue::Start);
+                }
             }
             Err(e) => self.fail(e),
         }
@@ -248,7 +280,9 @@ impl App {
         }
         let (rec, purpose) = self.recording.lock().unwrap().take()?;
         *phase = Phase::Processing;
-        overlay::show(&self.handle, overlay::State::Processing);
+        if purpose != Purpose::Raw {
+            overlay::show(&self.handle, overlay::State::Processing);
+        }
         let app = self.clone();
         Some(std::thread::spawn(move || app.finish(rec, purpose)))
     }
@@ -270,7 +304,9 @@ impl App {
     fn transcribe(&self, rec: Recording, purpose: Purpose) -> Result<Option<String>, String> {
         let audio = rec.stop();
         // After the microphone is closed, so the cue is not recorded.
-        self.cue(Cue::Stop);
+        if purpose != Purpose::Raw {
+            self.cue(Cue::Stop);
+        }
         let audio = audio?;
         if audio.duration_secs() < MIN_RECORDING_SECS {
             return Ok(None);
@@ -310,6 +346,81 @@ impl App {
             self.paste_text(&text)?;
         }
         Ok(Some(text))
+    }
+
+    /// Stop a recording without recognizing it.
+    fn discard(&self) {
+        let mut phase = self.phase.lock().unwrap();
+        if *phase != Phase::Recording {
+            return;
+        }
+        if let Some((rec, _)) = self.recording.lock().unwrap().take() {
+            let _ = rec.stop();
+        }
+        *phase = Phase::Idle;
+    }
+
+    /// One hands-free wizard take (ADR 0014): record raw, wait for speech,
+    /// stop after a short pause and return the recognizer's own text.
+    /// Blocks until the take is over.
+    pub fn take(self: &Arc<Self>) -> Result<Take, String> {
+        if self.taking.swap(true, Ordering::SeqCst) {
+            return Err("A take is already running.".into());
+        }
+        self.take_cancel.store(false, Ordering::SeqCst);
+        let result = self.run_take();
+        self.taking.store(false, Ordering::SeqCst);
+        result
+    }
+
+    fn run_take(self: &Arc<Self>) -> Result<Take, String> {
+        self.start(Purpose::Raw);
+        let sample_rate = match self.recording.lock().unwrap().as_ref() {
+            Some((rec, Purpose::Raw)) => rec.sample_rate(),
+            _ => return Err("Cannot record right now. Is the model still loading?".into()),
+        };
+        let progress = |state, level| {
+            let _ = self.handle.emit("take", TakeProgress { state, level });
+        };
+        let mut endpoint = crate::endpoint::Endpointer::new(sample_rate);
+        let mut read = 0;
+        let mut loudest = 0.0f32;
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            if self.take_cancel.load(Ordering::SeqCst) {
+                self.discard();
+                return Ok(Take::Cancelled);
+            }
+            let samples = match self.recording.lock().unwrap().as_ref() {
+                Some((rec, _)) => rec.samples_since(read),
+                None => return Ok(Take::Cancelled),
+            };
+            read += samples.len();
+            loudest = samples.iter().fold(loudest, |m, s| m.max(s.abs()));
+            match endpoint.push(&samples) {
+                crate::endpoint::State::Waiting => progress("waiting", endpoint.level()),
+                crate::endpoint::State::Speaking => progress("speaking", endpoint.level()),
+                crate::endpoint::State::Done => break,
+                crate::endpoint::State::NoSpeech => {
+                    self.discard();
+                    if loudest < 1e-4 {
+                        return Err(
+                            "The microphone delivered only silence; check the input device.".into(),
+                        );
+                    }
+                    return Ok(Take::NoSpeech);
+                }
+            }
+        }
+        progress("recognizing", 0.0);
+        let handle = self.stop().ok_or("The recording was stopped elsewhere.")?;
+        let text = handle
+            .join()
+            .map_err(|_| "recognition panicked".to_string())??;
+        Ok(match text {
+            Some(text) => Take::Text { text },
+            None => Take::Empty,
+        })
     }
 
     fn cue(&self, cue: Cue) {
@@ -571,19 +682,32 @@ pub fn copy_text(app: State, text: String) -> Result<(), String> {
 }
 
 /// Start a test recording from the settings window; its text is not pasted.
-/// With `raw` (dictionary wizard), the text is neither changed by the
-/// dictionary nor logged.
 #[tauri::command]
-pub fn record_start(app: State, raw: Option<bool>) {
-    app.start(if raw.unwrap_or(false) {
-        Purpose::Raw
-    } else {
-        Purpose::Test
-    });
+pub fn record_start(app: State) {
+    app.start(Purpose::Test);
+}
+
+/// One hands-free dictionary wizard take: starts listening, ends by itself
+/// after the speaker pauses, and returns the raw recognized text (ADR 0014).
+/// Progress is emitted as `take` events.
+#[tauri::command]
+pub async fn record_take(app: State<'_>) -> Result<Take, String> {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || app.take())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// End a running take without recognizing it.
+#[tauri::command]
+pub fn record_take_cancel(app: State) {
+    if app.taking.load(Ordering::SeqCst) {
+        app.take_cancel.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Apply the spoken forms of `terms` (a draft dictionary) to `text`; the
-/// wizard's test area uses it before the draft is saved.
+/// wizard's "Try it" uses it before the draft is saved.
 #[tauri::command]
 pub fn apply_dictionary(text: String, terms: Vec<crate::dictionary::Entry>) -> String {
     crate::dictionary::apply(&text, &terms)
