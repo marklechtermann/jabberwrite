@@ -11,9 +11,13 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 const LABEL: &str = "overlay";
 // Windows enforces a minimum window width (~130 px), which stretched the badge
 // into an ellipse. The window is therefore larger than the badge; the badge is
-// drawn centered at BADGE size (see overlay.css) on a transparent background.
-const SIZE: f64 = 160.0;
+// drawn at BADGE size near the lower edge (see overlay.css) on a transparent
+// background. The space above it is for the preview text (ADR 0018).
+const WIDTH: f64 = 640.0;
+const HEIGHT: f64 = 190.0;
 const BADGE: f64 = 56.0;
+/// Space between the badge and the lower window edge.
+const INSET: f64 = 12.0;
 const BOTTOM_MARGIN: f64 = 80.0;
 
 /// What the badge shows. Serialized for the webview as
@@ -34,9 +38,17 @@ pub enum State {
 /// mount, since events emitted before its listener exists are lost.
 static CURRENT: Mutex<Option<State>> = Mutex::new(None);
 
+/// Text recognized so far in the running dictation; empty without a preview.
+static PREVIEW: Mutex<String> = Mutex::new(String::new());
+
 #[tauri::command]
 pub fn overlay_state() -> Option<State> {
     *CURRENT.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn overlay_preview() -> String {
+    PREVIEW.lock().unwrap().clone()
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -48,7 +60,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("overlay.html".into()))
         .title("Jabberwrite")
-        .inner_size(SIZE, SIZE)
+        .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -62,9 +74,44 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Show `text` above the badge until the overlay is hidden. Ignored while
+/// the overlay does not show a dictation.
+pub fn preview(app: &AppHandle, text: &str) {
+    // The lock is held while sending, so a late part cannot reappear after
+    // `hide` cleared the preview.
+    let current = CURRENT.lock().unwrap();
+    if matches!(*current, Some(State::Recording | State::Processing)) {
+        set_preview(app, text);
+    }
+}
+
+fn set_preview(app: &AppHandle, text: &str) {
+    {
+        let mut preview = PREVIEW.lock().unwrap();
+        if *preview == text {
+            return;
+        }
+        *preview = text.to_string();
+    }
+    #[cfg(target_os = "linux")]
+    if crate::session::is_wayland() {
+        if let Some(handle) = app.try_state::<layer::Handle>() {
+            handle.preview(text);
+        }
+        return;
+    }
+    let _ = app.emit_to(LABEL, "overlay-preview", text);
+}
+
 /// Show the overlay in `state`.
 pub fn show(app: &AppHandle, state: State) {
-    *CURRENT.lock().unwrap() = Some(state);
+    {
+        let mut current = CURRENT.lock().unwrap();
+        *current = Some(state);
+        if !matches!(state, State::Recording | State::Processing) {
+            set_preview(app, "");
+        }
+    }
     #[cfg(target_os = "linux")]
     if crate::session::is_wayland() {
         if let Some(handle) = app.try_state::<layer::Handle>() {
@@ -79,10 +126,8 @@ pub fn show(app: &AppHandle, state: State) {
     if let Ok(Some(monitor)) = window.primary_monitor() {
         let scale = monitor.scale_factor();
         let (pos, size) = (monitor.position(), monitor.size());
-        let win = SIZE * scale;
-        let x = pos.x as f64 + (size.width as f64 - win) / 2.0;
-        let inset = (SIZE - BADGE) / 2.0;
-        let y = pos.y as f64 + size.height as f64 - win - (BOTTOM_MARGIN - inset) * scale;
+        let x = pos.x as f64 + (size.width as f64 - WIDTH * scale) / 2.0;
+        let y = pos.y as f64 + size.height as f64 - (HEIGHT + BOTTOM_MARGIN - INSET) * scale;
         let _ = window.set_position(PhysicalPosition::new(x as i32, y as i32));
     }
     let _ = window.show();
@@ -91,7 +136,11 @@ pub fn show(app: &AppHandle, state: State) {
 }
 
 pub fn hide(app: &AppHandle) {
-    *CURRENT.lock().unwrap() = None;
+    {
+        let mut current = CURRENT.lock().unwrap();
+        *current = None;
+        set_preview(app, "");
+    }
     #[cfg(target_os = "linux")]
     if crate::session::is_wayland() {
         if let Some(handle) = app.try_state::<layer::Handle>() {

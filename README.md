@@ -7,7 +7,7 @@
 - **Built for agentic workflows.** Long, detailed prompts are faster to say than to type. Works with any terminal, editor or chat box.
 - **Dead simple.** One shortcut, a tray icon, a tiny badge while recording. No accounts, no cloud, no bells and whistles.
 - **Multilingual.** 25 languages, no language setting needed. Switch languages from one prompt to the next.
-- **Fast and private.** Runs fully offline on your machine after a one-time model download (~490 MB).
+- **Fast and private.** Runs fully offline on your machine after a one-time model download (~670 MB).
 - **Windows, macOS and Linux.**
 
 ## Usage
@@ -16,15 +16,19 @@
 2. Start Jabberwrite. It lives in the system tray. On first launch it downloads the speech model; the tray menu shows progress.
 3. Press **Ctrl+Super** (Windows/Linux) or **Ctrl+Cmd** (macOS) and release it to start recording. Press and release again to stop. The transcript is pasted into the focused window.
 
+While you speak, Jabberwrite already recognizes every part that ended with a pause and shows the text above the microphone badge. So there is little left to do when you stop, even after a long dictation. The preview starts after about eight seconds of speech. It can be turned off in Settings, e.g. because it is visible when you share your screen.
+
 Change the shortcut via tray → **Settings…**. There you can also enable **Start Jabberwrite when I log in** (off by default; on Windows this adds a `Run` entry in your user profile).
 
 If the text landed in the wrong window, tray → **Copy Last Text** puts the most recent recognized text back in the clipboard.
 
-Words that come out wrong can be fixed in Settings → **Dictionary**. Enter the correct spelling and what Jabberwrite writes instead, several forms separated by commas, e.g. **dSPACE** ← `D space, p space, die space`. Every form is replaced by the correct spelling after recognition, in any case and with or without spaces or hyphens ("D Space", "d-space", "DSpace"). Entries can be edited and removed in the list.
+Words that come out wrong can be fixed in Settings → **Dictionary**. Usually the correct spelling is enough: with **Tauri** in the dictionary, "Taury" and "Tori" are corrected, because they sound the same. Very short words are not matched by sound.
 
-Not sure what Jabberwrite writes? Click **Learn a word…** (or **Learn** on an existing entry): type the correct spelling, then just say the word five times, pausing after each one. Jabberwrite notices the pause by itself, so no clicking is needed. Afterwards you see what was heard, can edit the comma-separated list, try it out and save. Leave out ordinary words, since every form is replaced wherever it appears.
+If a word is recognized as something that sounds different, enter that too, several forms separated by commas, e.g. **nginx** ← `engine x, engine ex`. Every form is replaced by the correct spelling, in any case and with or without spaces or hyphens ("Engine X", "engine-x", "EngineX"). Leave out ordinary words, since every form is replaced wherever it appears.
 
-An entry without forms is a *hotword*: recognition prefers it as written (e.g. "Supabase" instead of "Superbase"). While the dictionary has hotwords, recognition takes about three times as long, because it switches from greedy to beam search.
+The quickest way is the **History**: select the wrong words in a text, click **Fix a word…** and enter the correct spelling. Or click **Learn a word…** in the dictionary: type the correct spelling, then just say the word five times, pausing after each one. Afterwards you see what was heard, can edit the list, try it out and save.
+
+If words are still missed, **Listen for these words during recognition** makes the recognizer itself prefer them. That is more accurate, but takes about three times as long.
 
 ### Updating
 
@@ -57,7 +61,9 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
   "clear_history_on_exit": false,
   "copy_to_clipboard": false,
   "sound_cues": false,
+  "show_preview": true,
   "dictionary": [],
+  "dictionary_hotwords": false,
   "dictionary_boost": 3.0
 }
 ```
@@ -67,11 +73,13 @@ Settings are stored as JSON and can be edited by hand (restart to apply):
 - `clear_history_on_exit`: delete the recognition history when Jabberwrite quits (also in Settings).
 - `copy_to_clipboard`: keep the recognized text in the clipboard after pasting (also in Settings). When `false`, the previous clipboard text is restored; non-text clipboard content (e.g. images) cannot be restored.
 - `sound_cues`: play a short rising chime when recording starts and a falling one when it stops (also in Settings).
-- `dictionary`: terms the recognizer should prefer, written as they should appear (also in Settings). Terms cannot contain `/`, `:`, `#` or `@`. An entry can also be `{ "term": "dSPACE", "sounds_like": ["D space", "die space"] }`: every spoken form is replaced by the term after recognition, and such a term may contain any character. A spoken form may belong to only one term.
-- `dictionary_boost`: how strongly dictionary terms are preferred. Higher values catch more terms but start to replace similar-sounding words.
+- `show_preview`: show the recognized text above the badge while you speak (also in Settings).
+- `dictionary`: terms written as they should appear (also in Settings). Words that sound like a term are replaced by it. An entry can also be `{ "term": "nginx", "sounds_like": ["engine x"] }`: every spoken form is replaced as well. A spoken form may belong to only one term.
+- `dictionary_hotwords`: also prefer the terms without `sounds_like` during recognition (also in Settings). Terms with `/`, `:`, `#` or `@` are left out.
+- `dictionary_boost`: how strongly these hotwords are preferred. Higher values catch more terms but start to replace similar-sounding words.
 
 Every recognized text is also appended to `history.jsonl` in the data directory (`~/.local/share/jabberwrite/` on Linux, `%LOCALAPPDATA%\jabberwrite\` on Windows, `~/Library/Application Support/jabberwrite/` on macOS), one JSON object per line. Settings lists the entries with a Copy button.
-- `model_path`: directory with `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` and `tokens.txt`, to use your own copy of the model. The dictionary also needs `bpe.vocab`.
+- `model_path`: directory with `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` and `tokens.txt`, to use your own copy of the model. `dictionary_hotwords` also needs `bpe.vocab`.
 
 ## Development
 
@@ -86,6 +94,15 @@ npm install
 npm run tauri dev      # run the app
 npm run tauri build    # build installers
 cd src-tauri && cargo test
+```
+
+To compare speech models on your own voice, record a few dictations as `.wav`, put the correct text next to each as `.txt` with the same name, and run (separate the model directories with `;` on Windows):
+
+```sh
+cd src-tauri
+JABBERWRITE_TEST_MODELS=~/.local/share/jabberwrite/models/parakeet-tdt-0.6b-ultra-int8:~/.local/share/jabberwrite/models/orukeet-v0.1.0-int8 \
+JABBERWRITE_TEST_WAVS=~/dictations \
+  cargo test --release compare_models -- --ignored --nocapture
 ```
 
 ### Releasing
@@ -104,7 +121,7 @@ Planning lives in [`docs/`](docs/) ([ideas](docs/ideas.md), specs, ADRs); see [A
 
 ## Credits
 
-- Speech recognition: [Orukeet](https://github.com/Oruk-AI/orukeet), a fine-tune of [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The model weights are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and downloaded at runtime; they are not part of this repository.
+- Speech recognition: [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, a fine-tune of [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in the [INT8 export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8) of the sherpa-onnx project. The model weights are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and downloaded at runtime; they are not part of this repository.
 - Runtime: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0).
 - All other open source components and their license texts are listed in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) and in the app under Settings > Licenses. The file is generated with `npm run licenses` (see [AGENTS.md](AGENTS.md)).
 

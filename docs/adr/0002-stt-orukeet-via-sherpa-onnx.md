@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, model superseded by 0015
 date: 2026-10-29
 ---
 

@@ -1,6 +1,7 @@
-//! User dictionary. Entries without a spoken form are passed to sherpa-onnx
-//! as hotwords (ADR 0011); entries with one replace that spoken form in the
-//! recognized text (ADR 0012).
+//! User dictionary, applied to the recognized text: spoken forms are replaced
+//! by their term (ADR 0012), then words that sound like a term (ADR 0016).
+//! Optionally, entries without a spoken form are also passed to sherpa-onnx
+//! as hotwords (ADR 0011).
 
 use regex::{NoExpand, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,7 @@ pub struct Entry {
     /// How the term should appear in the text, e.g. "nginx".
     pub term: String,
     /// How the recognizer writes the term when spoken, e.g. "engine x".
-    /// Empty: the term is preferred as a hotword instead.
+    /// Only needed when that does not sound like the term is written.
     pub sounds_like: Vec<String>,
 }
 
@@ -68,7 +69,7 @@ impl Entry {
     }
 
     fn is_hotword(&self) -> bool {
-        self.sounds_like.is_empty()
+        self.sounds_like.is_empty() && !self.term.contains(RESERVED)
     }
 }
 
@@ -96,8 +97,7 @@ fn check_length(text: &str) -> Result<(), String> {
 }
 
 /// Trim and collapse whitespace in term and spoken forms; `Err` explains why
-/// the entry is invalid. Only hotwords are limited to sherpa-onnx's
-/// characters, since spoken forms are never passed to the recognizer.
+/// the entry is invalid.
 pub fn normalize_entry(entry: &Entry) -> Result<Entry, String> {
     let term = collapse(&entry.term);
     if term.is_empty() {
@@ -115,11 +115,6 @@ pub fn normalize_entry(entry: &Entry) -> Result<Entry, String> {
     if sounds_like.len() > MAX_SOUNDS_LIKE {
         return Err(format!(
             "\"{term}\" can have at most {MAX_SOUNDS_LIKE} spoken forms."
-        ));
-    }
-    if sounds_like.is_empty() && term.contains(RESERVED) {
-        return Err(format!(
-            "\"{term}\" contains / : # or @, which are only supported with a spoken form."
         ));
     }
     Ok(Entry { term, sounds_like })
@@ -155,9 +150,8 @@ pub fn normalize(entries: &[Entry]) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Beam search is only needed for hotwords; spoken-form entries work with
-/// the faster greedy search (ADR 0012).
-pub fn needs_beam_search(entries: &[Entry]) -> bool {
+/// Whether any entry can be a hotword, which needs the slower beam search.
+pub fn has_hotwords(entries: &[Entry]) -> bool {
     entries.iter().any(Entry::is_hotword)
 }
 
@@ -205,9 +199,27 @@ fn pattern(spoken: &str) -> Option<Regex> {
         .ok()
 }
 
+/// Correct recognized text: first the spoken forms, then words that sound
+/// like a term.
+pub fn apply(text: &str, entries: &[Entry]) -> String {
+    let terms: Vec<&str> = entries.iter().map(|e| e.term.as_str()).collect();
+    crate::sound::apply(&replace_spoken_forms(text, entries), &terms)
+}
+
+/// Terms without a spoken form that are too short to be found by sound and,
+/// if `hotwords` are enabled, cannot be one: they do nothing.
+pub fn without_effect(entries: &[Entry], hotwords: bool) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.sounds_like.is_empty() && !crate::sound::matchable(&e.term))
+        .filter(|e| !(hotwords && e.is_hotword()))
+        .map(|e| e.term.clone())
+        .collect()
+}
+
 /// Replace every spoken form with its term. Longer spoken forms go first, so
 /// "engine x plus" wins over "engine x".
-pub fn apply(text: &str, entries: &[Entry]) -> String {
+fn replace_spoken_forms(text: &str, entries: &[Entry]) -> String {
     let mut rules: Vec<(&str, &str)> = entries
         .iter()
         .flat_map(|e| e.sounds_like.iter().map(|s| (s.as_str(), e.term.as_str())))
@@ -289,12 +301,33 @@ mod tests {
     }
 
     #[test]
-    fn rejects_reserved_characters_only_for_hotwords() {
-        for term in ["a/b", "localhost:3000", "C#", "@user"] {
-            assert!(normalize_entry(&Entry::new(term)).is_err(), "{term}");
+    fn terms_with_reserved_characters_are_no_hotwords() {
+        for term in ["C#", "a/b", "x:2", "@user"] {
+            assert!(normalize_entry(&Entry::new(term)).is_ok(), "{term}");
+            assert!(!has_hotwords(&entries(&[term])), "{term}");
+            assert_eq!(hotwords(&entries(&[term, "Tauri"])), "Tauri");
         }
-        assert!(normalize_entry(&Entry::new("sherpa-onnx")).is_ok());
-        assert!(normalize_entry(&spoken("C#", &["C sharp"])).is_ok());
+    }
+
+    #[test]
+    fn corrects_by_spoken_form_and_by_sound() {
+        let list = [spoken("nginx", &["engine x"]), Entry::new("Supabase")];
+        assert_eq!(
+            apply("Starte Engine X und Superbase.", &list),
+            "Starte nginx und Supabase."
+        );
+    }
+
+    #[test]
+    fn finds_terms_without_effect() {
+        let list = [
+            Entry::new("C#"),
+            Entry::new("Vue"),
+            spoken("Go", &["Goh"]),
+            Entry::new("Tauri"),
+        ];
+        assert_eq!(without_effect(&list, false), ["C#", "Vue"]);
+        assert_eq!(without_effect(&list, true), ["C#"]);
     }
 
     #[test]
@@ -317,10 +350,10 @@ mod tests {
     }
 
     #[test]
-    fn beam_search_only_for_hotwords() {
-        assert!(!needs_beam_search(&[]));
-        assert!(!needs_beam_search(&[spoken("nginx", &["engine x"])]));
-        assert!(needs_beam_search(&[
+    fn spoken_forms_are_no_hotwords() {
+        assert!(!has_hotwords(&[]));
+        assert!(!has_hotwords(&[spoken("nginx", &["engine x"])]));
+        assert!(has_hotwords(&[
             spoken("nginx", &["engine x"]),
             Entry::new("Tauri")
         ]));

@@ -24,6 +24,25 @@ impl Audio {
     }
 }
 
+/// Read access to the samples of a running recording from another thread.
+/// Empty once the recording has stopped.
+pub struct Tap {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    sample_rate: u32,
+}
+
+impl Tap {
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// The samples recorded so far, from index `start` on.
+    pub fn samples_since(&self, start: usize) -> Vec<f32> {
+        let buffer = self.buffer.lock().unwrap();
+        buffer.get(start..).map(<[f32]>::to_vec).unwrap_or_default()
+    }
+}
+
 /// A running recording. The cpal stream lives on its own thread because it
 /// is not `Send` on every platform.
 pub struct Recording {
@@ -68,14 +87,11 @@ impl Recording {
         })
     }
 
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    /// The samples recorded so far, from index `start` on.
-    pub fn samples_since(&self, start: usize) -> Vec<f32> {
-        let buffer = self.buffer.lock().unwrap();
-        buffer.get(start..).map(<[f32]>::to_vec).unwrap_or_default()
+    pub fn tap(&self) -> Tap {
+        Tap {
+            buffer: self.buffer.clone(),
+            sample_rate: self.sample_rate,
+        }
     }
 
     pub fn stop(self) -> Result<Audio, String> {

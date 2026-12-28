@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, optional since 0016
 date: 2026-11-28
 ---
 
