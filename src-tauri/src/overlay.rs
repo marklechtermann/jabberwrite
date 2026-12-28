@@ -15,6 +15,7 @@ const LABEL: &str = "overlay";
 // background. The space above it is for the preview text (ADR 0018).
 const WIDTH: f64 = 640.0;
 const HEIGHT: f64 = 190.0;
+#[cfg(target_os = "linux")]
 const BADGE: f64 = 56.0;
 /// Space between the badge and the lower window edge.
 const INSET: f64 = 12.0;

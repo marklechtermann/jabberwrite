@@ -146,7 +146,7 @@ impl<'a> Term<'a> {
         }
         let distance = distance(a, b);
         // Same sound apart from voicing still ranks below an equal key.
-        (distance <= allowed).then(|| 0.99 - distance as f32 / longest as f32)
+        (distance <= allowed).then_some(0.99 - distance as f32 / longest as f32)
     }
 }
 
