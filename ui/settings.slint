@@ -1,0 +1,162 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Settings, Topic } from "state.slint";
+import { Wizard } from "wizard-state.slint";
+import { Theme, Problem, PageMessage } from "components.slint";
+import { GeneralPage } from "general.slint";
+import { DictionaryPage } from "dictionary.slint";
+import { HistoryPage } from "history.slint";
+import { PermissionsPage, UpdatesPage, AboutPage } from "pages.slint";
+import { LicensesPage } from "licenses.slint";
+import { WizardDialog } from "wizard.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <Topic> topic;
+    property <bool> active: Settings.topic == root.topic;
+
+    height: 32px;
+    border-radius: 4px;
+    background: root.active || touch.has-hover ? Theme.panel : transparent;
+    border-width: focus.has-focus ? 2px : root.active ? 1px : 0px;
+    border-color: focus.has-focus ? Palette.accent-background : Theme.border;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.open(); }
+
+    function open() {
+        Settings.open-topic(root.topic);
+    }
+
+    focus := FocusScope {
+        // Only reached with the keyboard.
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.open();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.open(); }
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.text;
+        font-weight: root.active ? 600 : 400;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Jabberwrite Settings";
+    icon: @image-url("../icons/128x128.png");
+    background: Palette.background;
+    default-font-size: 14px;
+    min-width: 560px;
+    min-height: 400px;
+    preferred-width: 760px;
+    preferred-height: 560px;
+
+    changed width => { Settings.narrow = self.width < 680px; }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 12px;
+
+            Text {
+                text: "Jabberwrite";
+                font-size: 20px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Status: " + Settings.status;
+                color: Theme.muted;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if Settings.config-error != "": VerticalLayout {
+            VerticalLayout {
+                padding: 8px;
+                padding-left: 24px;
+                padding-right: 24px;
+
+                Problem {
+                    text: "Config file is invalid, using defaults: " + Settings.config-error;
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                width: 150px;
+                padding: 8px;
+                padding-top: 12px;
+                spacing: 2px;
+                alignment: start;
+
+                NavItem { text: "General"; topic: Topic.general; }
+                NavItem { text: "Dictionary"; topic: Topic.dictionary; }
+                NavItem { text: "History"; topic: Topic.history; }
+                if Settings.has-permissions: NavItem {
+                    text: "Permissions" + (Settings.permissions-missing ? " ⚠" : "");
+                    topic: Topic.permissions;
+                }
+                NavItem { text: "Updates"; topic: Topic.updates; }
+                NavItem { text: "Licenses"; topic: Topic.licenses; }
+                NavItem { text: "About"; topic: Topic.about; }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+            // These two scroll by themselves, so that only the visible part of their lists exists.
+            if Settings.topic == Topic.licenses: LicensesPage {
+                horizontal-stretch: 1;
+            }
+            if Settings.topic == Topic.history: HistoryPage {
+                horizontal-stretch: 1;
+            }
+            if Settings.topic != Topic.licenses && Settings.topic != Topic.history: ScrollView {
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    padding: 16px;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-bottom: 24px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    PageMessage { }
+                    if Settings.topic == Topic.general: GeneralPage { }
+                    if Settings.topic == Topic.dictionary: DictionaryPage { }
+                    if Settings.topic == Topic.permissions: PermissionsPage { }
+                    if Settings.topic == Topic.updates: UpdatesPage { }
+                    if Settings.topic == Topic.about: AboutPage { }
+                }
+            }
+        }
+    }
+
+    if Wizard.open: WizardDialog { }
+}

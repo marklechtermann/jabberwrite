@@ -22,47 +22,38 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev libdbus-1-dev
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
+          sudo apt-get install -y libasound2-dev libfontconfig-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       # sherpa-onnx-sys downloads its native libs into target/sherpa-onnx-prebuilt, which
       # rust-cache does not keep. A restored build-script fingerprint would skip the download
       # and fail with "could not find native static library sherpa-onnx-c-api", so force a rerun.
       - name: Force sherpa-onnx native lib download
         shell: bash
-        run: rm -rf src-tauri/target/*/.fingerprint/sherpa-onnx-sys-* src-tauri/target/*/build/sherpa-onnx-sys-*
-
-      - run: npm ci
+        run: rm -rf target/*/.fingerprint/sherpa-onnx-sys-* target/*/build/sherpa-onnx-sys-*
 
       - name: Licenses up to date
         if: runner.os == 'Linux'
         run: |
-          npm run licenses
-          git diff --exit-code ACKNOWLEDGEMENTS.md || { echo "::error::Run 'npm run licenses' and commit ACKNOWLEDGEMENTS.md"; exit 1; }
-
-      - run: npm run build
+          node scripts/generate-licenses.mjs
+          git diff --exit-code ACKNOWLEDGEMENTS.md || { echo "::error::Run 'node scripts/generate-licenses.mjs' and commit ACKNOWLEDGEMENTS.md"; exit 1; }
 
       - name: cargo fmt
         if: runner.os == 'Linux'
-        working-directory: src-tauri
         run: cargo fmt --check
 
       - name: cargo clippy
-        working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
       - name: cargo test
-        working-directory: src-tauri
         run: cargo test
+
+  # To try a branch: run this workflow by hand and download the packages from the run.
+  packages:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/packages.yml

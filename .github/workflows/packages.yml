@@ -1,0 +1,116 @@
+name: Packages
+
+# Builds the installers for all platforms and keeps them as artifacts named packages-*.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version of a release; empty for a development build
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu, so that the binary runs with its glibc and later ones.
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The xkbcommon packages are copied into the AppImage.
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libxkbcommon0 libxkbcommon-x11-0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+
+      # See ci.yml.
+      - name: Force sherpa-onnx native lib download
+        shell: bash
+        run: rm -rf target/*/.fingerprint/sherpa-onnx-sys-* target/*/build/sherpa-onnx-sys-*
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Set version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          perl -pi -e 's/^version = ".*"/version = "$ENV{VERSION}"/ if $. < 10' Cargo.toml
+          echo "JABBERWRITE_RELEASE=1" >> "$GITHUB_ENV"
+
+      - name: Build packages
+        shell: bash
+        run: scripts/package.sh
+
+      - name: Test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist/*-setup.exe).FullName
+          $dir = "$env:LOCALAPPDATA\Jabberwrite"
+          Start-Process $setup /S -Wait
+          if (-not (Test-Path "$dir\jabberwrite.exe")) { throw "not installed" }
+          # As the in-app updater does, but silent.
+          Start-Process $setup /S, /UPDATE -Wait
+          Start-Process "$dir\uninstall.exe" /S, "_?=$dir" -Wait
+          if (Test-Path "$dir\jabberwrite.exe") { throw "not uninstalled" }
+
+      - name: Check the macOS signature
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 target/packages/Jabberwrite.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # Repackages the .deb for Arch Linux (ADR 0010).
+  arch:
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-Linux
+          path: packaging/arch
+
+      - name: Build package
+        run: |
+          # makepkg refuses to run as root; the runtime dependencies are not needed to repackage.
+          useradd -m builder
+          cp -r packaging/arch /tmp/arch
+          cd /tmp/arch
+          deb=$(ls Jabberwrite_*_amd64.deb)
+          version=${deb#Jabberwrite_}
+          version=${version%_amd64.deb}
+          sha=$(sha256sum "$deb" | cut -d' ' -f1)
+          sed -i -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=1/" -e "s/^sha256sums=.*/sha256sums=('$sha')/" PKGBUILD
+          chown -R builder .
+          runuser -u builder -- makepkg --nodeps --noconfirm
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          mv "jabberwrite-$version-1-x86_64.pkg.tar.zst" "$GITHUB_WORKSPACE/dist/Jabberwrite_${version}_x86_64.pkg.tar.zst"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-Arch
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0

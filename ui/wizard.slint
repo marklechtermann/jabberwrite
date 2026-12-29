@@ -1,0 +1,336 @@
+import { Button, LineEdit, TextEdit, ScrollView, Palette } from "std-widgets.slint";
+import { Wizard, WizardStep, Chip } from "wizard-state.slint";
+import { Theme, Body, Muted, Problem, Row, Label } from "components.slint";
+
+component StepLabel inherits HorizontalLayout {
+    in property <string> text;
+    in property <int> number;
+    in property <int> current;
+    property <bool> active: root.number == root.current;
+
+    spacing: 6px;
+    cross-axis-alignment: center;
+
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.number <= root.current ? Palette.accent-background : Theme.panel;
+
+        Text {
+            text: root.number < root.current ? "✓" : root.number;
+            font-size: 12px;
+            color: root.number <= root.current ? Palette.accent-foreground : Theme.muted;
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.active ? Theme.foreground : Theme.muted;
+        font-weight: root.active ? 600 : 400;
+    }
+}
+
+component ListeningIndicator inherits HorizontalLayout {
+    spacing: 10px;
+    cross-axis-alignment: center;
+
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Wizard.speaking ? Theme.recording : Wizard.busy ? Palette.accent-background : Theme.border;
+    }
+    Text {
+        min-width: 100px;
+        text: Wizard.listening-label;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.panel;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(Wizard.level, 0, 1);
+            background: Palette.accent-background;
+            animate width { duration: 60ms; }
+        }
+    }
+}
+
+component WordStep inherits VerticalLayout {
+    spacing: 8px;
+
+    Label { text: "How should it be written?"; }
+    Muted {
+        text: "Exactly as it should appear in the text, for example \"dSPACE\" or \"nginx\".";
+    }
+    LineEdit {
+        text <=> Wizard.term;
+        placeholder-text: "Correct spelling";
+        accessible-label: "Correct spelling";
+        init => { self.focus(); }
+        edited => { Wizard.term-edited(); }
+        accepted => { Wizard.start(); }
+    }
+    if Wizard.exists: Muted {
+        text: "Already in the dictionary; new forms are added to the existing entry.";
+    }
+}
+
+component SpeakStep inherits VerticalLayout {
+    spacing: 10px;
+
+    Body {
+        text: "Say \"" + Wizard.name + "\" — just the word, then pause. Jabberwrite listens by itself; no need to click.";
+    }
+    Row {
+        Text {
+            text: min(Wizard.takes.length + 1, Wizard.target) + " / " + Wizard.target;
+            font-size: 18px;
+            font-weight: 600;
+        }
+        for i in Wizard.target: Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: i < Wizard.takes.length ? Palette.accent-background : Theme.panel;
+            border-width: i == Wizard.takes.length ? 2px : 0px;
+            border-color: Palette.accent-background;
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    ListeningIndicator { }
+    for take[i] in Wizard.takes: Row {
+        Text {
+            horizontal-stretch: 1;
+            text: (i + 1) + ". " + take;
+            overflow: elide;
+        }
+        Button {
+            text: "✕";
+            accessible-label: "Delete take " + (i + 1) + "; it is recorded again";
+            clicked => { Wizard.delete-take(i); }
+        }
+    }
+}
+
+component ChipButton inherits Rectangle {
+    in property <Chip> chip;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: root.chip.included || focus.has-focus ? Palette.accent-background : Theme.border;
+    background: touch.has-hover && !root.chip.locked ? Theme.panel : transparent;
+    opacity: root.chip.locked ? 0.6 : 1;
+
+    accessible-role: checkbox;
+    accessible-label: root.chip.text;
+    accessible-checkable: true;
+    accessible-checked: root.chip.included;
+    accessible-enabled: !root.chip.locked;
+    accessible-action-default => { root.clicked(); }
+
+    focus := FocusScope {
+        width: 0;
+        enabled: !root.chip.locked;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: !root.chip.locked;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+
+        Text {
+            text: (root.chip.included ? "✓ " : root.chip.locked ? "" : "+ ") + root.chip.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "×" + root.chip.count + (root.chip.note != "" ? " · " + root.chip.note : "");
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ReviewStep inherits VerticalLayout {
+    spacing: 8px;
+
+    Label { text: "Correct spelling"; }
+    LineEdit {
+        text <=> Wizard.term;
+        accessible-label: "Correct spelling";
+        edited => { Wizard.term-edited(); }
+    }
+    Label { text: "Recognized as"; }
+    TextEdit {
+        height: 64px;
+        text <=> Wizard.forms;
+        placeholder-text: "Separate with commas";
+        accessible-label: "Recognized as";
+        edited => { Wizard.forms-edited(); }
+    }
+    Muted {
+        text: "Separate with commas. Each form is replaced by \"" + Wizard.name + "\" wherever it appears, in any case and with or without spaces or hyphens, so leave out ordinary words.";
+    }
+    if Wizard.chips.length > 0: Muted {
+        text: "What Jabberwrite heard (click to add or remove). Very short words are left out at first, since they are usually ordinary words.";
+    }
+    if Wizard.chips.length > 0: FlexboxLayout {
+        spacing: 6px;
+
+        for chip in Wizard.chips: ChipButton {
+            chip: chip;
+            clicked => { Wizard.toggle-form(chip.text); }
+        }
+    }
+    if !Wizard.has-forms: Muted {
+        text: (Wizard.all-correct ? "Already recognized correctly. " : "")
+            + "Without a \"recognized as\" form, \"" + Wizard.name + "\" only replaces words that sound like it.";
+    }
+    if Wizard.has-forms: Row {
+        Button {
+            text: "Try it";
+            enabled: !Wizard.busy && Wizard.problem == "";
+            clicked => { Wizard.try-it(); }
+        }
+        if Wizard.busy: ListeningIndicator {
+            horizontal-stretch: 1;
+        }
+        if !Wizard.busy: Muted {
+            horizontal-stretch: 1;
+            text: "Say the word, alone or in a sentence. Nothing is saved yet.";
+        }
+    }
+    for test in Wizard.tests: Row {
+        Text {
+            text: test.hit ? "✓" : "✗";
+            color: test.hit ? Theme.foreground : Theme.error;
+        }
+        StyledText {
+            horizontal-stretch: 1;
+            text: test.text;
+        }
+        if !test.hit: Button {
+            text: test.added ? "Added" : "Add \"" + test.raw + "\"";
+            enabled: !test.added;
+            clicked => { Wizard.add-form(test.raw); }
+        }
+    }
+}
+
+/// Learn a word: type how it is written, say it five times (each take ends by itself), then
+/// review what was recognized before saving (ADR 0014).
+export component WizardDialog inherits Rectangle {
+    property <int> step: Wizard.step == WizardStep.word ? 1 : Wizard.step == WizardStep.speak ? 2 : 3;
+
+    background: #00000080;
+    accessible-role: groupbox;
+    accessible-label: "Learn a word";
+
+    // Keeps clicks and the wheel away from the page below.
+    TouchArea {
+        scroll-event(event) => { return accept; }
+    }
+    Rectangle {
+        width: min(parent.width - 32px, 540px);
+        height: min(parent.height - 32px, content.preferred-height);
+        background: Palette.background;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            Text {
+                text: "Learn a word";
+                font-size: 18px;
+                font-weight: 700;
+            }
+            HorizontalLayout {
+                spacing: 20px;
+                alignment: start;
+
+                StepLabel { text: "Word"; number: 1; current: root.step; }
+                StepLabel { text: "Speak"; number: 2; current: root.step; }
+                StepLabel { text: "Review"; number: 3; current: root.step; }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                preferred-height: page.preferred-height;
+
+                page := VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    padding-right: 14px;
+
+                    if Wizard.step == WizardStep.word: WordStep { }
+                    if Wizard.step == WizardStep.speak: SpeakStep { }
+                    if Wizard.step == WizardStep.review: ReviewStep { }
+                    if Wizard.notice != "": Muted { text: Wizard.notice; }
+                    if Wizard.error != "": Problem { text: Wizard.error; }
+                    if Wizard.step == WizardStep.review && Wizard.problem != "" && Wizard.name != "": Problem {
+                        text: Wizard.problem;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+
+                Button {
+                    text: "Cancel";
+                    clicked => { Wizard.cancel(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if Wizard.step == WizardStep.word: Button {
+                    text: "Start";
+                    primary: true;
+                    enabled: Wizard.name != "";
+                    clicked => { Wizard.start(); }
+                }
+                if Wizard.step == WizardStep.speak && Wizard.paused: Button {
+                    text: "Continue";
+                    primary: true;
+                    clicked => { Wizard.resume(); }
+                }
+                if Wizard.step == WizardStep.speak && !Wizard.paused: Button {
+                    text: "Pause";
+                    enabled: Wizard.takes.length < Wizard.target;
+                    clicked => { Wizard.pause(); }
+                }
+                if Wizard.step == WizardStep.speak: Button {
+                    text: "Review now";
+                    enabled: Wizard.takes.length > 0;
+                    clicked => { Wizard.review(); }
+                }
+                if Wizard.step == WizardStep.review: Button {
+                    text: "Record again";
+                    enabled: !Wizard.busy;
+                    clicked => { Wizard.start(); }
+                }
+                if Wizard.step == WizardStep.review: Button {
+                    text: "Save";
+                    primary: true;
+                    enabled: !Wizard.busy && Wizard.name != "" && Wizard.problem == "";
+                    clicked => { Wizard.save(); }
+                }
+            }
+        }
+    }
+}

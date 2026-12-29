@@ -1,0 +1,152 @@
+import { Button, CheckBox, Palette } from "std-widgets.slint";
+import { Settings } from "state.slint";
+
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> foreground: Palette.foreground;
+    out property <color> muted: dark ? #a1a1aa : #66666e;
+    out property <color> border: dark ? #3f3f46 : #e0e0e4;
+    out property <color> panel: dark ? #2b2b2f : #efeff2;
+    out property <color> error: dark ? #f87171 : #dc2626;
+    out property <color> link: dark ? #7ab7ff : #1d5fd1;
+    out property <color> recording: #ef4444;
+}
+
+export component Body inherits Text {
+    wrap: word-wrap;
+}
+
+export component Muted inherits Body {
+    color: Theme.muted;
+}
+
+export component Problem inherits Body {
+    color: Theme.error;
+}
+
+export component Heading inherits Text {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+export component Label inherits Text {
+    font-weight: 600;
+}
+
+/// Heading with content below; all but the first section have a line above.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> first;
+
+    spacing: 8px;
+
+    if !root.first: VerticalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+    Heading {
+        text: root.title;
+    }
+    @children
+}
+
+/// Buttons and text side by side.
+export component Row inherits HorizontalLayout {
+    spacing: 8px;
+    cross-axis-alignment: center;
+    @children
+}
+
+/// A check box whose text wraps.
+export component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+
+    HorizontalLayout {
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+
+            CheckBox {
+                width: 18px;
+                checked <=> root.checked;
+                accessible-label: root.text;
+                toggled => { root.toggled(); }
+            }
+        }
+        TouchArea {
+            horizontal-stretch: 1;
+            clicked => {
+                root.checked = !root.checked;
+                root.toggled();
+            }
+
+            VerticalLayout {
+                Body {
+                    text: root.text;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+/// Text on a panel that can be selected and copied.
+export component SelectableText inherits Rectangle {
+    in property <string> text;
+
+    background: Theme.panel;
+    border-radius: 4px;
+
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 10px;
+        padding-right: 10px;
+
+        TextInput {
+            text: root.text;
+            color: Palette.foreground;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            accessible-role: text-input;
+            accessible-read-only: true;
+            accessible-value: root.text;
+        }
+    }
+}
+
+export component PathRow inherits HorizontalLayout {
+    in property <string> path;
+    callback open-folder();
+
+    spacing: 8px;
+    cross-axis-alignment: center;
+
+    SelectableText {
+        text: root.path;
+        horizontal-stretch: 1;
+    }
+    Button {
+        text: "Open folder";
+        clicked => { root.open-folder(); }
+    }
+}
+
+/// Result of the last change.
+export component PageMessage inherits VerticalLayout {
+    if Settings.message != "" && Settings.message-is-error: Problem {
+        text: Settings.message;
+    }
+    if Settings.message != "" && !Settings.message-is-error: Muted {
+        text: Settings.message;
+    }
+}

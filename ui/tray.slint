@@ -1,0 +1,35 @@
+export component Tray inherits SystemTrayIcon {
+    in property <string> status: "Starting";
+
+    callback copy-last-text();
+    callback open-settings();
+    callback check-for-updates();
+    callback quit();
+
+    icon: @image-url("../icons/64x64.png");
+    tooltip: "Jabberwrite: " + root.status;
+
+    Menu {
+        MenuItem {
+            title: "Jabberwrite: " + root.status;
+            enabled: false;
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Copy Last Text";
+            activated => { root.copy-last-text(); }
+        }
+        MenuItem {
+            title: "Settings…";
+            activated => { root.open-settings(); }
+        }
+        MenuItem {
+            title: "Check for Updates…";
+            activated => { root.check-for-updates(); }
+        }
+        MenuItem {
+            title: "Quit";
+            activated => { root.quit(); }
+        }
+    }
+}

@@ -1,0 +1,124 @@
+import { Button, AboutSlint } from "std-widgets.slint";
+import { Settings } from "state.slint";
+import { Theme, Body, Muted, Problem, Section, Row, Label, PathRow } from "components.slint";
+
+component PermissionRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> kind;
+    in property <bool> granted;
+
+    spacing: 8px;
+    alignment: start;
+    cross-axis-alignment: center;
+
+    Text {
+        min-width: 220px;
+        text: (root.granted ? "✓ " : "⚠ ") + root.text;
+        color: root.granted ? Theme.foreground : Theme.error;
+    }
+    if !root.granted: Button {
+        text: "Open System Settings";
+        clicked => { Settings.open-permission-settings(root.kind); }
+    }
+}
+
+export component PermissionsPage inherits VerticalLayout {
+    Section {
+        title: "Permissions";
+        first: true;
+
+        Muted {
+            text: "Jabberwrite needs these permissions. Restart the app after granting them.";
+        }
+        PermissionRow {
+            text: "Microphone";
+            kind: "microphone";
+            granted: Settings.microphone-granted;
+        }
+        PermissionRow {
+            text: "Input Monitoring (shortcut)";
+            kind: "input_monitoring";
+            granted: Settings.input-monitoring-granted;
+        }
+        PermissionRow {
+            text: "Accessibility (paste)";
+            kind: "accessibility";
+            granted: Settings.accessibility-granted;
+        }
+    }
+}
+
+export component UpdatesPage inherits VerticalLayout {
+    Section {
+        title: "Updates";
+        first: true;
+
+        if Settings.update-text != "" && !Settings.update-failed: Body {
+            text: Settings.update-text;
+        }
+        if Settings.update-text != "" && Settings.update-failed: Problem {
+            text: Settings.update-text;
+        }
+        Row {
+            alignment: start;
+
+            Button {
+                text: "Check for updates";
+                enabled: !Settings.update-busy;
+                clicked => { Settings.check-update(); }
+            }
+            if Settings.update-available: Button {
+                text: "Install and restart";
+                primary: true;
+                enabled: !Settings.update-busy;
+                clicked => { Settings.install-update(); }
+            }
+        }
+    }
+}
+
+component Prose inherits StyledText {
+    link-color: Theme.link;
+    link-clicked(url) => { Settings.open-url(url); }
+}
+
+export component AboutPage inherits VerticalLayout {
+    spacing: 8px;
+
+    Section {
+        title: "About";
+        first: true;
+
+        Body { text: "Version " + Settings.version; }
+        Prose {
+            text: @markdown("[\{Settings.repo-url}](\{Settings.repo-url})");
+        }
+        Prose {
+            default-color: Theme.muted;
+            text: @markdown("Speech recognition: [Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), based on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). Model weights licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Runtime: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).");
+        }
+        // Slint's royalty-free license asks for this widget.
+        HorizontalLayout {
+            alignment: start;
+
+            AboutSlint {
+                width: 128px;
+                height: 100px;
+            }
+        }
+    }
+    Section {
+        title: "Files";
+
+        Label { text: "Config file"; }
+        PathRow {
+            path: Settings.config-path;
+            open-folder => { Settings.open-folder("config"); }
+        }
+        Label { text: "Logs"; }
+        PathRow {
+            path: Settings.log-path;
+            open-folder => { Settings.open-folder("logs"); }
+        }
+    }
+}

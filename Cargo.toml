@@ -1,0 +1,131 @@
+[package]
+name = "jabberwrite"
+version = "0.1.0"
+description = "Voice-to-text dictation for agentic coding"
+authors = ["Mark Lechtermann"]
+license = "Apache-2.0"
+repository = "https://github.com/marklechtermann/jabberwrite"
+edition = "2021"
+rust-version = "1.95"
+default-run = "jabberwrite"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+# Pinned to the minor version: `unstable-winit-030` and the selection offsets
+# of `TextInput` (ui/history.slint) are not covered by Slint's semver promise.
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }
+# Overlay text; the versions Slint uses, so nothing is built twice.
+parley = "0.12"
+swash = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+cpal = "0.18"
+sherpa-onnx = "2.0.3"
+arboard = "3"
+enigo = "0.6"
+ureq = "3"
+sha2 = "0.10"
+regex = "1"
+open = "5"
+auto-launch = "0.6"
+minisign-verify = "0.3"
+base64 = "0.22"
+semver = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13.2"
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
+x11rb = { version = "0.13", features = ["xinput", "randr", "shape", "resource_manager"] }
+# async-io instead of tokio: Slint already runs zbus on it.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "remote_desktop", "screencast"] }
+async-io = "2"
+futures-util = "0.3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-quartz-core = "0.3"
+
+[profile.release]
+strip = true
+
+# Installers and packages, built with cargo-packager (ADR 0019).
+[package.metadata.packager]
+product-name = "Jabberwrite"
+identifier = "io.github.marklechtermann.jabberwrite"
+publisher = "Mark Lechtermann"
+copyright = "Copyright 2026 Mark Lechtermann"
+category = "Productivity"
+homepage = "https://github.com/marklechtermann/jabberwrite"
+long-description = "Speak a prompt and get clean text into a coding agent or editor. Speech is recognized on this computer."
+license-file = "LICENSE"
+icons = [
+    "icons/32x32.png",
+    "icons/128x128.png",
+    "icons/128x128@2x.png",
+    "icons/icon.icns",
+    "icons/icon.ico",
+]
+out-dir = "target/packages"
+
+[package.metadata.packager.nsis]
+template = "packaging/windows/installer.nsi"
+installer-icon = "icons/icon.ico"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+info-plist-path = "packaging/macos/Info.plist"
+# Ad hoc: without any signature, macOS calls a downloaded app damaged.
+signing-identity = "-"
+
+[package.metadata.packager.deb]
+section = "utils"
+# The second group is loaded at run time, so the binary does not name it.
+depends = [
+    "libasound2t64 | libasound2",
+    "libc6 (>= 2.35)",
+    "libfontconfig1",
+    "libgcc-s1",
+    "libstdc++6",
+
+    "libwayland-client0",
+    "libx11-6",
+    "libx11-xcb1",
+    "libxcursor1",
+    "libxi6",
+    "libxkbcommon0",
+    "libxkbcommon-x11-0",
+]
+
+[package.metadata.packager.deb.files]
+# Tells the in-app updater how this copy was installed (src/update/install.rs).
+"packaging/linux/package-format" = "usr/share/jabberwrite/package-format"
+
+[package.metadata.packager.appimage]
+# Loaded at run time, so the packager does not find it by itself. Both, since they share private structures.
+libs = ["libxkbcommon.so.0", "libxkbcommon-x11.so.0"]
