@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::cue::{self, Cue};
 use crate::history::{Entry, History};
 use crate::keys::Shortcut;
+use crate::live::Live;
 use crate::paste::Clipboard;
 use crate::stt::{Decoding, Engine};
 use crate::update;
@@ -61,6 +62,15 @@ struct TakeProgress {
     level: f32,
 }
 
+/// The running recording and what to do with its text.
+struct Active {
+    recording: Recording,
+    purpose: Purpose,
+    /// Recognizes finished parts already while recording (ADR 0017); not
+    /// used for the wizard's single words.
+    live: Option<Live>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Loading,
@@ -86,8 +96,7 @@ pub struct App {
     pub config: Mutex<Config>,
     pub config_error: Option<String>,
     phase: Mutex<Phase>,
-    /// The running recording and what to do with its text.
-    recording: Mutex<Option<(Recording, Purpose)>>,
+    recording: Mutex<Option<Active>>,
     /// Replaced in the background when the decoding changes; a running
     /// recognition keeps its own reference until it is done.
     engine: RwLock<Option<Arc<Engine>>>,
@@ -206,13 +215,13 @@ impl App {
         }
     }
 
-    /// Decoding wanted by the current config: beam search only while the
-    /// dictionary has hotwords, since it is about three times slower
-    /// (ADR 0011); entries with a spoken form do not need it (ADR 0012).
+    /// Decoding wanted by the current config: beam search only for hotwords,
+    /// since it is about three times slower (ADR 0011).
     fn decoding(&self) -> Decoding {
         let config = self.config.lock().unwrap();
         Decoding {
-            beam_search: crate::dictionary::needs_beam_search(&config.dictionary),
+            beam_search: config.dictionary_hotwords
+                && crate::dictionary::has_hotwords(&config.dictionary),
             boost: config.dictionary_boost,
         }
     }
@@ -258,9 +267,20 @@ impl App {
         if self.updating.load(Ordering::SeqCst) || *phase != Phase::Idle {
             return;
         }
-        match Recording::start() {
-            Ok(rec) => {
-                *self.recording.lock().unwrap() = Some((rec, purpose));
+        let started = Recording::start().and_then(|recording| {
+            let live = match purpose {
+                Purpose::Raw => None,
+                Purpose::Dictation | Purpose::Test => Some(self.start_live(&recording)?),
+            };
+            Ok(Active {
+                recording,
+                purpose,
+                live,
+            })
+        });
+        match started {
+            Ok(active) => {
+                *self.recording.lock().unwrap() = Some(active);
                 *phase = Phase::Recording;
                 if purpose != Purpose::Raw {
                     overlay::show(&self.handle, overlay::State::Recording);
@@ -271,6 +291,23 @@ impl App {
         }
     }
 
+    /// Recognize `recording` while it runs; finished parts appear in the
+    /// overlay's preview.
+    fn start_live(self: &Arc<Self>, recording: &Recording) -> Result<Live, String> {
+        let engine = self.engine.read().unwrap().clone();
+        let engine = engine.ok_or("model not loaded")?;
+        let (dictionary, preview) = {
+            let config = self.config.lock().unwrap();
+            (config.dictionary.clone(), config.show_preview)
+        };
+        let handle = self.handle.clone();
+        Live::start(recording.tap(), engine, dictionary.clone(), move |text| {
+            if preview {
+                overlay::preview(&handle, &crate::dictionary::apply(text, &dictionary));
+            }
+        })
+    }
+
     /// Stop recording and recognize in the background. The handle yields the
     /// recognized text; `None` if nothing was recording.
     pub fn stop(self: &Arc<Self>) -> Option<JoinHandle<Result<Option<String>, String>>> {
@@ -278,21 +315,17 @@ impl App {
         if *phase != Phase::Recording {
             return None;
         }
-        let (rec, purpose) = self.recording.lock().unwrap().take()?;
+        let active = self.recording.lock().unwrap().take()?;
         *phase = Phase::Processing;
-        if purpose != Purpose::Raw {
+        if active.purpose != Purpose::Raw {
             overlay::show(&self.handle, overlay::State::Processing);
         }
         let app = self.clone();
-        Some(std::thread::spawn(move || app.finish(rec, purpose)))
+        Some(std::thread::spawn(move || app.finish(active)))
     }
 
-    fn finish(
-        self: &Arc<Self>,
-        rec: Recording,
-        purpose: Purpose,
-    ) -> Result<Option<String>, String> {
-        let result = self.transcribe(rec, purpose);
+    fn finish(self: &Arc<Self>, active: Active) -> Result<Option<String>, String> {
+        let result = self.transcribe(active);
         *self.phase.lock().unwrap() = Phase::Idle;
         match &result {
             Ok(_) => overlay::hide(&self.handle),
@@ -301,8 +334,13 @@ impl App {
         result
     }
 
-    fn transcribe(&self, rec: Recording, purpose: Purpose) -> Result<Option<String>, String> {
-        let audio = rec.stop();
+    fn transcribe(&self, active: Active) -> Result<Option<String>, String> {
+        let Active {
+            recording,
+            purpose,
+            live,
+        } = active;
+        let audio = recording.stop();
         // After the microphone is closed, so the cue is not recorded.
         if purpose != Purpose::Raw {
             self.cue(Cue::Stop);
@@ -314,24 +352,23 @@ impl App {
         if audio.is_silent() {
             return Err("the microphone delivered only silence; check the input device".into());
         }
-        let engine = self.engine.read().unwrap().clone();
-        let engine = engine.ok_or("model not loaded")?;
-        let dictionary = match purpose {
-            Purpose::Raw => Vec::new(),
-            Purpose::Dictation | Purpose::Test => self.config.lock().unwrap().dictionary.clone(),
+        let Some(live) = live else {
+            let engine = self.engine.read().unwrap().clone();
+            let engine = engine.ok_or("model not loaded")?;
+            let text = engine.transcribe(&audio.samples, audio.sample_rate, &[])?;
+            return Ok(Some(text).filter(|t| !t.is_empty()));
         };
+        let secs = audio.duration_secs();
         let started = std::time::Instant::now();
-        let text = engine.transcribe(&audio.samples, audio.sample_rate, &dictionary)?;
+        let text = live.finish(audio)?;
         tracing::info!(
-            "transcribed {:.1}s of audio in {:.2}s",
-            audio.duration_secs(),
+            "transcribed {secs:.1}s of audio, {:.2}s after the end",
             started.elapsed().as_secs_f32()
         );
+        // On the whole text, since a term may span two parts.
+        let text = crate::dictionary::apply(&text, &self.config.lock().unwrap().dictionary);
         if text.is_empty() {
             return Ok(None);
-        }
-        if purpose == Purpose::Raw {
-            return Ok(Some(text));
         }
 
         // Logged before pasting so the text survives a failed paste.
@@ -354,8 +391,8 @@ impl App {
         if *phase != Phase::Recording {
             return;
         }
-        if let Some((rec, _)) = self.recording.lock().unwrap().take() {
-            let _ = rec.stop();
+        if let Some(active) = self.recording.lock().unwrap().take() {
+            let _ = active.recording.stop();
         }
         *phase = Phase::Idle;
     }
@@ -375,14 +412,14 @@ impl App {
 
     fn run_take(self: &Arc<Self>) -> Result<Take, String> {
         self.start(Purpose::Raw);
-        let sample_rate = match self.recording.lock().unwrap().as_ref() {
-            Some((rec, Purpose::Raw)) => rec.sample_rate(),
+        let tap = match self.recording.lock().unwrap().as_ref() {
+            Some(active) if active.purpose == Purpose::Raw => active.recording.tap(),
             _ => return Err("Cannot record right now. Is the model still loading?".into()),
         };
         let progress = |state, level| {
             let _ = self.handle.emit("take", TakeProgress { state, level });
         };
-        let mut endpoint = crate::endpoint::Endpointer::new(sample_rate);
+        let mut endpoint = crate::endpoint::Endpointer::new(tap.sample_rate());
         let mut read = 0;
         let mut loudest = 0.0f32;
         loop {
@@ -391,10 +428,10 @@ impl App {
                 self.discard();
                 return Ok(Take::Cancelled);
             }
-            let samples = match self.recording.lock().unwrap().as_ref() {
-                Some((rec, _)) => rec.samples_since(read),
-                None => return Ok(Take::Cancelled),
-            };
+            if self.recording.lock().unwrap().is_none() {
+                return Ok(Take::Cancelled);
+            }
+            let samples = tap.samples_since(read);
             read += samples.len();
             loudest = samples.iter().fold(loudest, |m, s| m.max(s.abs()));
             match endpoint.push(&samples) {
@@ -533,7 +570,9 @@ pub struct AppInfo {
     clear_history_on_exit: bool,
     copy_to_clipboard: bool,
     sound_cues: bool,
+    show_preview: bool,
     dictionary: Vec<crate::dictionary::Entry>,
+    dictionary_hotwords: bool,
     config_error: Option<String>,
     status: String,
     shortcut: String,
@@ -555,7 +594,9 @@ pub fn app_info(app: State) -> AppInfo {
         clear_history_on_exit: config.clear_history_on_exit,
         copy_to_clipboard: config.copy_to_clipboard,
         sound_cues: config.sound_cues,
+        show_preview: config.show_preview,
         dictionary: config.dictionary,
+        dictionary_hotwords: config.dictionary_hotwords,
         config_error: app.config_error.clone(),
         status: app.status(),
         shortcut: config.shortcut,
@@ -620,9 +661,48 @@ pub fn save_sound_cues(app: State, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Validate and persist the dictionary; returns the normalized list.
-/// Gaining the first hotword or losing the last one reloads the model in the
-/// background (ADR 0011, 0012).
+#[tauri::command]
+pub fn save_show_preview(app: State, enabled: bool) -> Result<(), String> {
+    if app.config_error.is_some() {
+        return Err("The config file is invalid. Fix it by hand and restart.".into());
+    }
+    let mut config = app.config.lock().unwrap();
+    let mut updated = config.clone();
+    updated.show_preview = enabled;
+    crate::config::save(&app.paths.config, &updated)?;
+    *config = updated;
+    Ok(())
+}
+
+/// Hotwords need another decoding method, so the model is reloaded in the
+/// background (ADR 0011).
+#[tauri::command]
+pub fn save_dictionary_hotwords(app: State, enabled: bool) -> Result<(), String> {
+    if app.config_error.is_some() {
+        return Err("The config file is invalid. Fix it by hand and restart.".into());
+    }
+    {
+        let mut config = app.config.lock().unwrap();
+        let mut updated = config.clone();
+        updated.dictionary_hotwords = enabled;
+        crate::config::save(&app.paths.config, &updated)?;
+        *config = updated;
+    }
+    let app = app.inner().clone();
+    std::thread::spawn(move || app.reload_engine());
+    Ok(())
+}
+
+/// Terms of the saved dictionary that need a spoken form to have an effect.
+#[tauri::command]
+pub fn dictionary_without_effect(app: State) -> Vec<String> {
+    let config = app.config.lock().unwrap();
+    crate::dictionary::without_effect(&config.dictionary, config.dictionary_hotwords)
+}
+
+/// Validate and persist the dictionary; returns the normalized list. With
+/// hotwords enabled, gaining the first or losing the last one reloads the
+/// model in the background (ADR 0011).
 #[tauri::command]
 pub fn save_dictionary(
     app: State,
@@ -706,7 +786,7 @@ pub fn record_take_cancel(app: State) {
     }
 }
 
-/// Apply the spoken forms of `terms` (a draft dictionary) to `text`; the
+/// Apply `terms` (a draft dictionary) to `text`; the
 /// wizard's "Try it" uses it before the draft is saved.
 #[tauri::command]
 pub fn apply_dictionary(text: String, terms: Vec<crate::dictionary::Entry>) -> String {

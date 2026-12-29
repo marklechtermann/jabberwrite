@@ -7,10 +7,13 @@ mod endpoint;
 mod history;
 mod hotkey;
 mod keys;
+mod live;
 mod overlay;
 mod paste;
 mod permissions;
+mod segment;
 mod session;
+mod sound;
 mod stt;
 mod update;
 
@@ -94,7 +97,10 @@ pub fn run() {
             app::save_clear_history_on_exit,
             app::save_copy_to_clipboard,
             app::save_sound_cues,
+            app::save_show_preview,
             app::save_dictionary,
+            app::save_dictionary_hotwords,
+            app::dictionary_without_effect,
             app::autostart_enabled,
             app::set_autostart,
             app::open_url,
@@ -103,6 +109,7 @@ pub fn run() {
             update::check_update,
             update::install_update,
             overlay::overlay_state,
+            overlay::overlay_preview,
         ])
         .setup(move |tauri_app| {
             #[cfg(target_os = "linux")]

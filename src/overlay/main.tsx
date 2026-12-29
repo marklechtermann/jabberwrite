@@ -11,6 +11,7 @@ type View =
 
 function Overlay() {
   const [view, setView] = useState<View | null>(null);
+  const [preview, setPreview] = useState("");
 
   useEffect(() => {
     // Events sent before this listener exists are lost, so read the current
@@ -23,15 +24,24 @@ function Overlay() {
     invoke<View | null>("overlay_state").then((v) => {
       if (!heard && v) setView(v);
     });
+    let heardPreview = false;
+    const unlistenPreview = listen<string>("overlay-preview", (e) => {
+      heardPreview = true;
+      setPreview(e.payload);
+    });
+    invoke<string>("overlay_preview").then((text) => {
+      if (!heardPreview) setPreview(text);
+    });
     return () => {
       unlisten.then((f) => f());
+      unlistenPreview.then((f) => f());
     };
   }, []);
 
   if (!view) return null;
   const { state } = view;
 
-  return (
+  const badge = (
     <div className={`badge ${state}`} title={state}>
       {(state === "recording" || state === "loading") && (
         <svg className="ring" viewBox="0 0 56 56">
@@ -78,6 +88,19 @@ function Overlay() {
       )}
       {state === "error" && <div className="error">!</div>}
     </div>
+  );
+  return (
+    <>
+      {preview && (
+        <div className="preview">
+          {/* Anchored at the bottom, so only the end of a long text is visible. */}
+          <div className="lines">
+            <p>{preview}</p>
+          </div>
+        </div>
+      )}
+      {badge}
+    </>
   );
 }
 

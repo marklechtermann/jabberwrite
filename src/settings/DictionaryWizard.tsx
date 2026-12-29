@@ -379,8 +379,7 @@ export function DictionaryWizard({
                 {variants.length > 0 && variants.every((v) => v.status.kind === "correct")
                   ? "Already recognized correctly. "
                   : ""}
-                Without a "recognized as" form, "{name}" is saved as a hotword: recognition prefers it, but takes about
-                three times as long while the dictionary has hotwords.
+                Without a "recognized as" form, "{name}" only replaces words that sound like it.
               </p>
             )}
             {forms.length > 0 && (

@@ -25,11 +25,15 @@ pub struct Config {
     pub copy_to_clipboard: bool,
     /// Play a short sound when a recording starts and stops.
     pub sound_cues: bool,
-    /// Terms the recognizer should prefer (names, product terms, jargon).
-    /// Entries without a spoken form switch decoding to beam search
-    /// (ADR 0011); entries with one are replaced in the text (ADR 0012).
+    /// Show the text recognized so far above the badge while recording.
+    pub show_preview: bool,
+    /// Names, product terms and jargon, corrected in the recognized text by
+    /// spoken form (ADR 0012) and by sound (ADR 0016).
     pub dictionary: Vec<Entry>,
-    /// How strongly dictionary terms are preferred. Too high replaces
+    /// Also prefer dictionary terms during recognition. More accurate, but
+    /// switches to beam search, about three times slower (ADR 0011).
+    pub dictionary_hotwords: bool,
+    /// How strongly hotwords are preferred. Too high replaces
     /// similar-sounding words. Read when the model loads.
     pub dictionary_boost: f32,
 }
@@ -44,7 +48,9 @@ impl Default for Config {
                 clear_history_on_exit: false,
                 copy_to_clipboard: false,
                 sound_cues: false,
+                show_preview: true,
                 dictionary: Vec::new(),
+                dictionary_hotwords: false,
                 dictionary_boost: DEFAULT_DICTIONARY_BOOST,
             }
         } else {
@@ -55,7 +61,9 @@ impl Default for Config {
                 clear_history_on_exit: false,
                 copy_to_clipboard: false,
                 sound_cues: false,
+                show_preview: true,
                 dictionary: Vec::new(),
+                dictionary_hotwords: false,
                 dictionary_boost: DEFAULT_DICTIONARY_BOOST,
             }
         }

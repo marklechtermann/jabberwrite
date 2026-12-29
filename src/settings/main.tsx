@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./settings.css";
 import {
   type DictionaryEntry,
+  addCorrection,
   entrySoundsLike,
   entryTerm,
   formatForms,
@@ -23,7 +24,9 @@ type AppInfo = {
   clear_history_on_exit: boolean;
   copy_to_clipboard: boolean;
   sound_cues: boolean;
+  show_preview: boolean;
   dictionary: DictionaryEntry[];
+  dictionary_hotwords: boolean;
   config_error: string | null;
   status: string;
   shortcut: string;
@@ -33,8 +36,27 @@ type AppInfo = {
 
 type HistoryEntry = { time: string; text: string };
 
-function HistoryItem({ entry }: { entry: HistoryEntry }) {
+/** Text the user has selected inside `element`, without line breaks. */
+function selectedIn(element: HTMLElement | null): string {
+  const selection = window.getSelection();
+  if (!element || !selection?.anchorNode || !selection.focusNode) return "";
+  const inside = element.contains(selection.anchorNode) && element.contains(selection.focusNode);
+  return inside ? selection.toString().replace(/\s+/g, " ").trim() : "";
+}
+
+function HistoryItem({
+  entry,
+  dictionary,
+  onSave,
+}: {
+  entry: HistoryEntry;
+  dictionary: DictionaryEntry[];
+  onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
+}) {
   const [copied, setCopied] = useState(false);
+  // The wrong words being corrected; null while the form is closed.
+  const [wrong, setWrong] = useState<string | null>(null);
+  const text = useRef<HTMLDivElement>(null);
   const copy = () =>
     invoke("copy_text", { text: entry.text }).then(() => {
       setCopied(true);
@@ -44,10 +66,84 @@ function HistoryItem({ entry }: { entry: HistoryEntry }) {
     <li className="history-item">
       <div className="history-head">
         <span className="muted">{new Date(entry.time).toLocaleString()}</span>
-        <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        <span className="row-actions">
+          <button
+            // Keep the selection, which a click on a button would clear.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setWrong(wrong === null ? selectedIn(text.current) : null)}
+            title="Select the wrong words in the text first, then add them to the dictionary"
+          >
+            Fix a word…
+          </button>
+          <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        </span>
       </div>
-      <div className="history-text">{entry.text}</div>
+      <div className="history-text" ref={text}>
+        {entry.text}
+      </div>
+      {wrong !== null && (
+        <CorrectionForm initial={wrong} dictionary={dictionary} onSave={onSave} onDone={() => setWrong(null)} />
+      )}
     </li>
+  );
+}
+
+/** Adds words that were recognized wrong to the dictionary, with their correct spelling. */
+function CorrectionForm({
+  initial,
+  dictionary,
+  onSave,
+  onDone,
+}: {
+  initial: string;
+  dictionary: DictionaryEntry[];
+  onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
+  onDone: () => void;
+}) {
+  const [form, setForm] = useState(initial);
+  const [term, setTerm] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const ready = form.trim() !== "" && term.trim() !== "";
+  const submit = () => {
+    if (!ready) return;
+    const updated = addCorrection(dictionary, form, term);
+    if (typeof updated === "string") return setError(updated);
+    onSave(updated).then((result) => (result === true ? onDone() : setError(result)));
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") submit();
+    if (e.key === "Escape") onDone();
+  };
+  return (
+    <div className="entry-editor editing">
+      <div className="entry-fields">
+        <input
+          className="dictionary-input"
+          value={form}
+          autoFocus={initial === ""}
+          placeholder="Recognized as"
+          aria-label="Recognized as"
+          onChange={(e) => setForm(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <input
+          className="dictionary-input"
+          value={term}
+          autoFocus={initial !== ""}
+          placeholder="Correct spelling"
+          aria-label="Correct spelling"
+          onChange={(e) => setTerm(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <span className="row-actions">
+          <button className="primary" onClick={submit} disabled={!ready}>
+            Add to dictionary
+          </button>
+          <button onClick={onDone}>Cancel</button>
+        </span>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }
 
@@ -241,7 +337,7 @@ function EntryEditor({
         <input
           className="dictionary-input"
           value={forms}
-          placeholder="Recognized as, e.g. D space, p space, die space"
+          placeholder="Recognized as (optional), e.g. D space, p space"
           aria-label="Recognized as (comma-separated)"
           onChange={(e) => setForms(e.target.value)}
           onKeyDown={onKey}
@@ -261,11 +357,20 @@ function EntryEditor({
 /** Words Jabberwrite gets wrong and how to fix them; saved on every change. */
 function DictionarySection({
   terms,
+  hotwords,
   onSave,
+  onSaveHotwords,
 }: {
   terms: DictionaryEntry[];
+  hotwords: boolean;
   onSave: (terms: DictionaryEntry[]) => Promise<true | string>;
+  onSaveHotwords: (enabled: boolean) => void;
 }) {
+  // Terms too short to be found by sound, which need a "recognized as" form.
+  const [withoutEffect, setWithoutEffect] = useState<string[]>([]);
+  useEffect(() => {
+    invoke<string[]>("dictionary_without_effect").then(setWithoutEffect);
+  }, [terms, hotwords]);
   // The term the wizard is open for; "" opens it empty.
   const [wizard, setWizard] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -273,10 +378,10 @@ function DictionarySection({
     <section>
       <h2>Dictionary</h2>
       <p className="muted">
-        Words Jabberwrite gets wrong: enter the correct spelling and what it is recognized as instead. Separate several
-        wrong forms with commas, for example <strong>dSPACE</strong> ← D space, p space, die space. Every form is
-        replaced by the correct spelling, in any case and with or without spaces or hyphens, so leave out ordinary
-        words.
+        Words Jabberwrite gets wrong. The correct spelling is usually enough: words that sound like it are replaced, for
+        example Taury by <strong>Tauri</strong>. If a word is recognized as something that sounds different, add that
+        too, separated by commas, for example <strong>nginx</strong> ← engine x, engine ex. These forms are always
+        replaced, in any case and with or without spaces or hyphens, so leave out ordinary words.
       </p>
       <div className="row">
         <button className="primary" onClick={() => setWizard("")}>
@@ -308,8 +413,10 @@ function DictionarySection({
                       {spoken.join(", ")}
                     </>
                   ) : (
-                    <span className="muted" title="Recognition prefers this word; slower, see below">
-                      hotword
+                    <span className="muted">
+                      {withoutEffect.includes(term)
+                        ? "too short to find by sound, add what it is recognized as"
+                        : "by sound"}
                     </span>
                   )}
                 </span>
@@ -325,10 +432,12 @@ function DictionarySection({
           })}
         </ul>
       )}
+      <label className="check">
+        <input type="checkbox" checked={hotwords} onChange={(e) => onSaveHotwords(e.target.checked)} />
+        Listen for these words during recognition (more accurate, about three times slower)
+      </label>
       <p className="muted">
-        A word without "recognized as" is a hotword: recognition prefers it as written, but takes about three times as
-        long while the dictionary has hotwords. Adding the first or removing the last one reloads the speech model,
-        which takes a few seconds.
+        Applies to words without "recognized as". Changing it reloads the speech model, which takes a few seconds.
       </p>
       {wizard !== null && (
         <DictionaryWizard
@@ -577,6 +686,16 @@ function Settings() {
       .then(() => setInfo({ ...info, sound_cues: enabled }))
       .catch((e) => setMessage({ text: String(e), error: true }));
 
+  const saveShowPreview = (enabled: boolean) =>
+    invoke("save_show_preview", { enabled })
+      .then(() => setInfo({ ...info, show_preview: enabled }))
+      .catch((e) => setMessage({ text: String(e), error: true }));
+
+  const saveHotwords = (enabled: boolean) =>
+    invoke("save_dictionary_hotwords", { enabled })
+      .then(() => setInfo({ ...info, dictionary_hotwords: enabled }))
+      .catch((e) => setMessage({ text: String(e), error: true }));
+
   const saveDictionary = (terms: DictionaryEntry[]) =>
     invoke<DictionaryEntry[]>("save_dictionary", { terms })
       .then((saved): true => {
@@ -660,6 +779,24 @@ function Settings() {
 
           {topic === "general" && (
             <section>
+              <h2>Text preview</h2>
+              <p className="muted">
+                Text appears after a pause, once you have spoken for a few seconds. It is visible to others when you
+                share your screen.
+              </p>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={info.show_preview}
+                  onChange={(e) => saveShowPreview(e.target.checked)}
+                />
+                Show recognized text above the microphone while I speak
+              </label>
+            </section>
+          )}
+
+          {topic === "general" && (
+            <section>
               <h2>Test recording</h2>
               <p className="muted">
                 Click to start recording, click again to stop. The text appears here and in the history; it is not
@@ -681,7 +818,14 @@ function Settings() {
             </section>
           )}
 
-          {topic === "dictionary" && <DictionarySection terms={info.dictionary} onSave={saveDictionary} />}
+          {topic === "dictionary" && (
+            <DictionarySection
+              terms={info.dictionary}
+              hotwords={info.dictionary_hotwords}
+              onSave={saveDictionary}
+              onSaveHotwords={saveHotwords}
+            />
+          )}
 
           {topic === "history" && (
             <section>
@@ -705,7 +849,12 @@ function Settings() {
               ) : (
                 <ul className="history">
                   {history.map((entry, i) => (
-                    <HistoryItem key={`${entry.time}-${i}`} entry={entry} />
+                    <HistoryItem
+                      key={`${entry.time}-${i}`}
+                      entry={entry}
+                      dictionary={info.dictionary}
+                      onSave={saveDictionary}
+                    />
                   ))}
                 </ul>
               )}
@@ -746,10 +895,11 @@ function Settings() {
                   <Link href={info.repo_url}>{info.repo_url}</Link>
                 </p>
                 <p className="muted">
-                  Speech recognition: <Link href="https://github.com/Oruk-AI/orukeet">Orukeet</Link>, based on{" "}
+                  Speech recognition:{" "}
+                  <Link href="https://huggingface.co/moondream/parakeet-ultra">Moondream Parakeet Ultra</Link>, based on{" "}
                   <Link href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3">NVIDIA Parakeet TDT 0.6B v3</Link>.
                   Model weights licensed under{" "}
-                  <Link href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</Link>. Runtime:{" "}
+                  <Link href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</Link>. Runtime:{" "}
                   <Link href="https://github.com/k2-fsa/sherpa-onnx">sherpa-onnx</Link>.
                 </p>
               </section>

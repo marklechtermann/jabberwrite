@@ -10,8 +10,39 @@ body,
 
 #root {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  /* Space around the badge, INSET in src-tauri/src/overlay.rs. */
+  box-sizing: border-box;
+  padding-bottom: 12px;
+}
+
+/* Text recognized so far. Drawn separately for Wayland, see render_text in
+   src-tauri/src/overlay/layer.rs. */
+.preview {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(24, 24, 27, 0.72);
+  color: #fff;
+  font: 15px/20px system-ui, sans-serif;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 60px;
+  overflow: hidden;
+}
+
+.lines p {
+  flex: none;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .badge {

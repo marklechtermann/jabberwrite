@@ -94,14 +94,14 @@ const manual = [
     files: ["utf8proc-LICENSE.md"],
   },
   {
-    name: "Orukeet speech recognition model (downloaded at runtime, not distributed with the app)",
+    name: "Moondream Parakeet Ultra speech recognition model (downloaded at runtime, not distributed with the app)",
     version: "",
-    license: "CC-BY-SA-4.0",
-    url: "https://creativecommons.org/licenses/by-sa/4.0/",
-    files: ["CC-BY-SA-4.0.txt"],
+    license: "CC-BY-4.0",
+    url: "https://huggingface.co/moondream/parakeet-ultra",
+    files: ["CC-BY-4.0.txt"],
   },
   {
-    name: "NVIDIA Parakeet TDT 0.6B v3 (base of the Orukeet model)",
+    name: "NVIDIA Parakeet TDT 0.6B v3 (base of the Parakeet Ultra model)",
     version: "",
     license: "CC-BY-4.0",
     url: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
@@ -251,7 +251,6 @@ const kinds = [
   ["Apache-2.0", /Apache License\s+Version 2\.0/i],
   ["MPL-2.0", /Mozilla Public License Version 2\.0/],
   ["BSL-1.0", /Boost Software License/],
-  ["CC-BY-SA-4.0", /^Attribution-ShareAlike 4\.0/],
   ["CC-BY-4.0", /^Attribution 4\.0/],
   ["Unicode-3.0", /UNICODE LICENSE V3/i],
   ["Unlicense", /free and\s+unencumbered\s+software/],
@@ -268,7 +267,7 @@ const copyrightLine = /^\s*(copyright|\(c\))/i;
 function describe(text) {
   if (text.length > 50000) return { kind: "Third-party notices", detail: "" };
   const kind = kinds.find(([, re]) => re.test(text))?.[0] ?? "Other";
-  const long = ["Apache-2.0", "MPL-2.0", "BSL-1.0", "CC-BY-SA-4.0", "CC-BY-4.0", "CC0-1.0", "CDLA-Permissive-2.0"].includes(kind);
+  const long = ["Apache-2.0", "MPL-2.0", "BSL-1.0", "CC-BY-4.0", "CC0-1.0", "CDLA-Permissive-2.0"].includes(kind);
   const line = long
     ? undefined
     : kind === "Other"

@@ -1,4 +1,4 @@
-/** A plain term (hotword) or a term with the spoken forms it replaces, as stored in config.json. */
+/** A plain term, found by its sound, or a term with the spoken forms it also replaces, as stored in config.json. */
 export type DictionaryEntry = string | { term: string; sounds_like?: string[] };
 
 export const entryTerm = (entry: DictionaryEntry) => (typeof entry === "string" ? entry : entry.term);
@@ -55,6 +55,20 @@ export function upsertEntry(
   const index = original === null ? -1 : dictionary.findIndex((e) => entryTerm(e) === original);
   if (index < 0) return [...dictionary, entry];
   return dictionary.map((e, i) => (i === index ? entry : e));
+}
+
+/**
+ * The dictionary with `form` added as something `term` is recognized as; creates the entry if needed.
+ * Returns an error message instead if the change would clash with another entry.
+ */
+export function addCorrection(dictionary: DictionaryEntry[], form: string, term: string): DictionaryEntry[] | string {
+  const entry = dictionary.find((e) => entryTerm(e) === collapse(term));
+  return upsertEntry(
+    dictionary,
+    entry === undefined ? null : entryTerm(entry),
+    term,
+    addForms(entry === undefined ? [] : entrySoundsLike(entry), [cleanTake(form)]),
+  );
 }
 
 export type VariantStatus =

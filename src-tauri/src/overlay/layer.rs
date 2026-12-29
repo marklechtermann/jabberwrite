@@ -1,4 +1,4 @@
-//! Recording badge for Wayland sessions (ADR 0008).
+//! Recording badge and text preview for Wayland sessions (ADR 0008, 0018).
 //!
 //! xdg-shell windows can neither be positioned nor kept on top, so the badge is
 //! a `zwlr_layer_shell_v1` surface drawn in software into a shared-memory
@@ -29,7 +29,13 @@ use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_han
 
 /// Badge edge length in pixels (surface and buffer; buffer scale is 1).
 const PX: u32 = super::BADGE as u32;
-const MARGIN_BOTTOM: i32 = super::BOTTOM_MARGIN as i32;
+/// Surface size; transparent except for the badge and the preview text.
+const WIDTH: u32 = super::WIDTH as u32;
+const HEIGHT: u32 = super::HEIGHT as u32;
+const INSET: u32 = super::INSET as u32;
+const MARGIN_BOTTOM: i32 = (super::BOTTOM_MARGIN - super::INSET) as i32;
+/// Bytes of one surface-sized ARGB8888 buffer.
+const BUFFER: usize = (WIDTH * HEIGHT * 4) as usize;
 /// Seconds per ring revolution (CSS `.ring`: 1.1s linear).
 const SPIN_SECS: f32 = 1.1;
 /// A surface the compositor keeps closing is given up on after this many
@@ -40,6 +46,7 @@ use super::State as Kind;
 
 enum Command {
     Show(Kind),
+    Preview(String),
     Hide,
 }
 
@@ -50,6 +57,11 @@ impl Handle {
     pub fn show(&self, kind: Kind) {
         // The thread has already ended when the compositor offers no layer-shell.
         let _ = self.0.send(Command::Show(kind));
+    }
+
+    /// Show `text` above the badge; empty removes it.
+    pub fn preview(&self, text: &str) {
+        let _ = self.0.send(Command::Preview(text.to_string()));
     }
 
     /// Remove the badge surface.
@@ -86,7 +98,7 @@ fn run(rx: Channel<Command>) -> Result<(), String> {
     let layer_shell = LayerShell::bind(&globals, &qh)
         .map_err(|e| format!("compositor has no zwlr_layer_shell_v1: {e}"))?;
     let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm: {e}"))?;
-    let pool = SlotPool::new((PX * PX * 4) as usize, &shm).map_err(|e| format!("shm pool: {e}"))?;
+    let pool = SlotPool::new(BUFFER, &shm).map_err(|e| format!("shm pool: {e}"))?;
 
     let mut event_loop: EventLoop<Badge> =
         EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
@@ -101,6 +113,7 @@ fn run(rx: Channel<Command>) -> Result<(), String> {
         qh,
         signal: event_loop.get_signal(),
         kind: None,
+        background: vec![0; BUFFER],
         layer: None,
         configured: false,
         closes: 0,
@@ -135,6 +148,8 @@ struct Badge {
     signal: LoopSignal,
     /// What should be on screen; `None` while hidden.
     kind: Option<Kind>,
+    /// The surface without the badge: transparent, or the preview text.
+    background: Vec<u8>,
     layer: Option<LayerSurface>,
     /// The compositor has acknowledged the current surface.
     configured: bool,
@@ -158,6 +173,15 @@ impl Badge {
                     self.draw();
                 }
             }
+            Command::Preview(text) => {
+                self.background = render_text(&text).unwrap_or_else(|e| {
+                    tracing::warn!("Overlay text: {e}");
+                    vec![0; BUFFER]
+                });
+                if self.configured {
+                    self.draw();
+                }
+            }
             Command::Hide => {
                 self.kind = None;
                 self.configured = false;
@@ -177,7 +201,7 @@ impl Badge {
             None,
         );
         layer.set_anchor(Anchor::BOTTOM);
-        layer.set_size(PX, PX);
+        layer.set_size(WIDTH, HEIGHT);
         layer.set_margin(0, 0, MARGIN_BOTTOM, 0);
         // Ignore other surfaces' exclusive zones (panels) when placing the badge.
         layer.set_exclusive_zone(-1);
@@ -198,7 +222,7 @@ impl Badge {
         let (Some(layer), Some(kind)) = (&self.layer, self.kind) else {
             return;
         };
-        let (w, h) = (PX as i32, PX as i32);
+        let (w, h) = (WIDTH as i32, HEIGHT as i32);
         let (buffer, canvas) = match self
             .pool
             .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
@@ -210,6 +234,7 @@ impl Badge {
             }
         };
         let turns = (self.start.elapsed().as_secs_f32() / SPIN_SECS).fract();
+        canvas.copy_from_slice(&self.background);
         render(kind, turns * TAU, canvas);
         let surface = layer.wl_surface();
         surface.damage_buffer(0, 0, w, h);
@@ -515,12 +540,115 @@ fn shade(kind: Kind, spin: f32, p: P) -> Px {
     px
 }
 
-/// Render the badge as ARGB8888 (little endian, premultiplied) into `canvas`.
-/// `spin` is the ring rotation in radians, clockwise.
+/// Render the badge as ARGB8888 (little endian, premultiplied) into its place
+/// in `canvas`. `spin` is the ring rotation in radians, clockwise.
 fn render(kind: Kind, spin: f32, canvas: &mut [u8]) {
-    for (i, out) in canvas.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % PX) as f32 + 0.5, (i as u32 / PX) as f32 + 0.5);
-        let [r, g, b, a] = shade(kind, spin, (x, y)).map(|c| (c * 255.0 + 0.5) as u32);
-        out.copy_from_slice(&((a << 24) | (r << 16) | (g << 8) | b).to_le_bytes());
+    let (left, top) = ((WIDTH - PX) / 2, HEIGHT - INSET - PX);
+    for y in 0..PX {
+        let start = (((top + y) * WIDTH + left) * 4) as usize;
+        let row = &mut canvas[start..start + (PX * 4) as usize];
+        for (x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let [r, g, b, a] = shade(kind, spin, (x as f32 + 0.5, y as f32 + 0.5))
+                .map(|c| (c * 255.0 + 0.5) as u32);
+            out.copy_from_slice(&((a << 24) | (r << 16) | (g << 8) | b).to_le_bytes());
+        }
+    }
+}
+
+// Preview text; mirrors `.preview` in overlay.css.
+const TEXT_LINES: i32 = 3;
+const TEXT_PADDING: (f64, f64) = (16.0, 10.0);
+const TEXT_GAP: f64 = 12.0;
+const TEXT_RADIUS: f64 = 12.0;
+const TEXT_ALPHA: f64 = 0.72;
+
+/// A surface-sized buffer with the last lines of `text` in a translucent box
+/// where the badge leaves room; transparent if `text` is empty.
+fn render_text(text: &str) -> Result<Vec<u8>, String> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    use gtk::pango;
+
+    if text.is_empty() {
+        return Ok(vec![0; BUFFER]);
+    }
+    let err = |e: gtk::cairo::Error| e.to_string();
+    let mut surface =
+        ImageSurface::create(Format::ARgb32, WIDTH as i32, HEIGHT as i32).map_err(err)?;
+    {
+        let cr = Context::new(&surface).map_err(err)?;
+        let layout = pangocairo::functions::create_layout(&cr);
+        let mut font = pango::FontDescription::from_string("Sans");
+        font.set_absolute_size(15.0 * f64::from(pango::SCALE));
+        layout.set_font_description(Some(&font));
+        layout.set_wrap(pango::WrapMode::WordChar);
+        layout.set_width(((f64::from(WIDTH) - 2.0 * TEXT_PADDING.0) as i32) * pango::SCALE);
+        layout.set_text(text);
+        // Only the end of a long text fits.
+        let hidden = layout.line_count() - TEXT_LINES;
+        if hidden > 0 {
+            if let Some(line) = layout.line_readonly(hidden) {
+                let start = line.start_index() as usize;
+                layout.set_text(text.get(start..).unwrap_or(text));
+            }
+        }
+        let (w, h) = layout.pixel_size();
+        let (w, h) = (
+            f64::from(w) + 2.0 * TEXT_PADDING.0,
+            f64::from(h) + 2.0 * TEXT_PADDING.1,
+        );
+        let x = ((f64::from(WIDTH) - w) / 2.0).floor();
+        let y = f64::from(HEIGHT - INSET - PX) - TEXT_GAP - h;
+
+        let [r, g, b] = DISC.map(f64::from);
+        cr.set_source_rgba(r, g, b, TEXT_ALPHA);
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let (left, right) = (x + TEXT_RADIUS, x + w - TEXT_RADIUS);
+        let (top, bottom) = (y + TEXT_RADIUS, y + h - TEXT_RADIUS);
+        cr.arc(right, top, TEXT_RADIUS, -quarter, 0.0);
+        cr.arc(right, bottom, TEXT_RADIUS, 0.0, quarter);
+        cr.arc(left, bottom, TEXT_RADIUS, quarter, 2.0 * quarter);
+        cr.arc(left, top, TEXT_RADIUS, 2.0 * quarter, 3.0 * quarter);
+        cr.close_path();
+        cr.fill().map_err(err)?;
+
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.move_to(x + TEXT_PADDING.0, y + TEXT_PADDING.1);
+        pangocairo::functions::show_layout(&cr, &layout);
+    }
+    // cairo's ARGB32 is what Wayland's Argb8888 expects, without row padding.
+    let data = surface.data().map_err(|e| e.to_string())?;
+    Ok(data.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alpha(buffer: &[u8], x: u32, y: u32) -> u8 {
+        buffer[((y * WIDTH + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn preview_text_stays_above_the_badge() {
+        assert!(render_text("").unwrap().iter().all(|b| *b == 0));
+
+        let long = "Ein langer Text mit vielen Wörtern. ".repeat(40);
+        let buffer = render_text(&long).unwrap();
+        assert_eq!(buffer.len(), BUFFER);
+        let badge_top = HEIGHT - INSET - PX;
+        let middle = WIDTH / 2;
+        assert!(alpha(&buffer, middle, badge_top - TEXT_GAP as u32 - 5) > 0);
+        // Not cut off at the top, and nothing where the badge goes.
+        assert!((0..WIDTH).all(|x| alpha(&buffer, x, 0) == 0));
+        assert!((badge_top..HEIGHT).all(|y| alpha(&buffer, middle, y) == 0));
+    }
+
+    #[test]
+    fn badge_is_drawn_in_its_place() {
+        let mut canvas = vec![0; BUFFER];
+        render(Kind::Recording, 0.0, &mut canvas);
+        assert!(alpha(&canvas, WIDTH / 2, HEIGHT - INSET - PX / 2) > 0);
+        assert_eq!(alpha(&canvas, WIDTH / 2, HEIGHT - INSET - PX - 1), 0);
+        assert_eq!(alpha(&canvas, 5, HEIGHT - INSET - PX / 2), 0);
     }
 }
