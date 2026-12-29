@@ -70,12 +70,13 @@ jobs:
       - name: Sign packages
         env:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Empty for a key without a password; not passing it would ask for one.
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for file in dist/*; do
             case "$file" in
               *.dmg) ;; # Not used by the updater.
-              *) cargo packager signer sign "$file" ;;
+              *) cargo packager signer sign --password "$PASSWORD" "$file" ;;
             esac
           done
 

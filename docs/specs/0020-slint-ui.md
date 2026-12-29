@@ -28,7 +28,8 @@ Replace Tauri, WebKit and React by a native user interface (ADR 0019), so that J
 - [x] Updater, single instance, start at login
 - [x] Packaging, CI, documentation
 - [x] Type check and lints for Windows and macOS (from Linux)
-- [ ] Run on Windows: tray, badge, paste, focus, installer, update from a Tauri version
+- [x] Run on Windows (tried by the maintainer)
+- [ ] Windows: installer and update from a Tauri version
 - [ ] Run on macOS: the same, plus permissions
 - [x] X11: settings, wizard, start at login, tray menu, hotkey, badge, preview and paste, with a real model and a simulated microphone (Xvfb)
 - [x] Wayland: window and badge, also with fractional scaling (sway without a screen)
