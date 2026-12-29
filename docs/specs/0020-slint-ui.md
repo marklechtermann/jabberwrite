@@ -32,6 +32,7 @@ Replace Tauri, WebKit and React by a native user interface (ADR 0019), so that J
 - [ ] Run on macOS: the same, plus permissions
 - [x] X11: settings, wizard, start at login, tray menu, hotkey, badge, preview and paste, with a real model and a simulated microphone (Xvfb)
 - [x] Wayland: window and badge, also with fractional scaling (sway without a screen)
+- [x] In-app update of the AppImage from the published release 0.1.41 (download, signature, replace, restart)
 - [ ] Run on KDE and GNOME with Wayland: portal hotkey, paste, tray
 - [ ] CI and one release
 
@@ -49,6 +50,6 @@ Linux x86_64, X11 (Xvfb), release build without a speech model, so only the appl
 | --- | --- | --- |
 | Memory in the tray | 363–377 MB | 37 MB |
 | Memory with the settings open | not measured | 48 MB |
-| `.AppImage` | 99 MB | 28 MB |
+| `.AppImage` | 99 MB | 26 MB |
 
 With the speech model loaded, the whole application needs about 840 MB; the model dominates.
