@@ -1,6 +1,6 @@
 name: Packages
 
-# Builds the installers for all platforms and keeps them as artifacts named packages-*.
+# Builds the installers for Linux and Windows and keeps them as artifacts named packages-*.
 on:
   workflow_call:
     inputs:
@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest Ubuntu, so that the binary runs with its glibc and later ones.
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -67,10 +67,6 @@ jobs:
           Start-Process $setup /S, /UPDATE -Wait
           Start-Process "$dir\uninstall.exe" /S, "_?=$dir" -Wait
           if (Test-Path "$dir\jabberwrite.exe") { throw "not uninstalled" }
-
-      - name: Check the macOS signature
-        if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict --verbose=2 target/packages/Jabberwrite.app
 
       - uses: actions/upload-artifact@v4
         with:

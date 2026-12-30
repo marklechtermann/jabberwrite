@@ -25,9 +25,10 @@ Alternatives considered:
 - **Updates**: our own updater (`src/update/`) replaces `tauri-plugin-updater`. It reads the same `latest.json`, checks the same minisign signatures with the same key and installs as before: NSIS installer, `.app` bundle, AppImage, `dpkg` and `pacman` (ADR 0005, 0010). The `.deb` now carries the package-format marker too.
 - **Installers** come from `cargo-packager`, which began as a copy of Tauri's bundler. The NSIS script is ours (`packaging/windows/installer.nsi`) and keeps the folders and registry keys, so old installations are updated in place.
 - **Releases** (`release.yml`): all packages are built first, then signed in one job, which alone sees the key, writes `latest.json` and publishes. A release can no longer be incomplete.
+- **No macOS packages for now**: CI and releases cover Linux and Windows. The code for macOS stays and should work, but is not built or tested. Installed macOS copies get no further updates.
 - **License**: Slint is used under its royalty-free license 2.0. It allows desktop applications of any license, so Jabberwrite stays under Apache-2.0 (ADR 0006). In return we show the "Made with Slint" badge in Settings → About.
 
-This supersedes ADR 0001. It amends 0004 (version in `Cargo.toml`, no frontend build), 0005 and 0010 (updater and release workflow), 0006 (allowed licenses), 0008 and 0018 (who draws the badge; no pango and cairo).
+This supersedes ADR 0001. It amends 0004 (no macOS builds, version in `Cargo.toml`, no frontend build), 0005 and 0010 (updater and release workflow), 0006 (allowed licenses), 0008 and 0018 (who draws the badge; no pango and cairo).
 
 ## Consequences
 

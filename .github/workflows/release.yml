@@ -74,10 +74,7 @@ jobs:
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for file in dist/*; do
-            case "$file" in
-              *.dmg) ;; # Not used by the updater.
-              *) cargo packager signer sign --password "$PASSWORD" "$file" ;;
-            esac
+            cargo packager signer sign --password "$PASSWORD" "$file"
           done
 
       - name: Write latest.json

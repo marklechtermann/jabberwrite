@@ -19,6 +19,7 @@ Replace Tauri, WebKit and React by a native user interface (ADR 0019), so that J
 ## Out of scope
 
 - New features and a new look.
+- macOS packages (ADR 0019).
 - Code signing.
 
 ## Tasks
@@ -30,7 +31,6 @@ Replace Tauri, WebKit and React by a native user interface (ADR 0019), so that J
 - [x] Type check and lints for Windows and macOS (from Linux)
 - [x] Run on Windows (tried by the maintainer)
 - [ ] Windows: installer and update from a Tauri version
-- [ ] Run on macOS: the same, plus permissions
 - [x] X11: settings, wizard, start at login, tray menu, hotkey, badge, preview and paste, with a real model and a simulated microphone (Xvfb)
 - [x] Wayland: window and badge, also with fractional scaling (sway without a screen)
 - [x] In-app update of the AppImage from the published release 0.1.41 (download, signature, replace, restart)
@@ -40,7 +40,7 @@ Replace Tauri, WebKit and React by a native user interface (ADR 0019), so that J
 ## Done when
 
 - The open tasks above are checked on real machines.
-- An installed 0.1.x version updates itself to a Slint version on every platform.
+- An installed 0.1.x version updates itself to a Slint version on Linux and Windows.
 - Idle memory is a fraction of before.
 
 ## Measurements

@@ -8,7 +8,7 @@
 - **Dead simple.** One shortcut, a tray icon, a tiny badge while recording. No accounts, no cloud, no bells and whistles.
 - **Multilingual.** 25 languages, no language setting needed. Switch languages from one prompt to the next.
 - **Fast and private.** Runs fully offline on your machine after a one-time model download (~670 MB).
-- **Windows, macOS and Linux.**
+- **Windows and Linux.** The code should also work on macOS, but there are currently no builds for it.
 
 ## Usage
 
@@ -36,7 +36,7 @@ Updates are checked only when you ask: tray → **Check for Updates…**, or **S
 
 ### Platform notes
 
-- **macOS:** builds are unsigned. Right-click the app → Open on first launch. Grant Microphone, Input Monitoring and Accessibility permissions, then restart the app.
+- **macOS:** there are currently no builds or tests for it. It should still work when built from source (see [Development](#development)). Grant Microphone, Input Monitoring and Accessibility permissions, then restart the app.
 - **Windows:** builds are unsigned; SmartScreen may warn on first launch.
 - **Linux, X11:** works out of the box.
 - **Linux, company machines:** prefer the `.deb`. An AppImage runs from a temporary mount under `/tmp`, and endpoint security tools (EDR) may flag it there as "process memory injection from a writable directory". The trigger is normal desktop work (overlay drawing, the paste keystroke), not injected code. The `.deb` installs to `/usr/bin` and gets the same updates.
@@ -96,7 +96,7 @@ cargo test
 
 The user interface is written in [Slint](https://slint.dev) (`ui/`); there are [extensions for editors](https://docs.slint.dev/latest/docs/slint/guide/tooling/manual-setup/) with a live preview.
 
-To build the installers for your platform into `dist/`:
+To build the installers into `dist/` (Linux and Windows):
 
 ```sh
 cargo install cargo-packager --version 0.11.8 --locked

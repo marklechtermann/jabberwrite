@@ -30,15 +30,13 @@ case "$(uname -s)" in
     mv "$out/jabberwrite_${version}_amd64.deb" "dist/${name}_amd64.deb"
     mv "$out/jabberwrite_${version}_x86_64.AppImage" "dist/${name}_amd64.AppImage"
     ;;
-  Darwin)
-    package app,dmg
-    mv "$out/Jabberwrite_${version}_aarch64.dmg" "dist/${name}_aarch64.dmg"
-    # For the in-app updater.
-    tar -czf "dist/${name}_aarch64.app.tar.gz" -C "$out" Jabberwrite.app
-    ;;
-  *)
+  MINGW* | MSYS* | CYGWIN*)
     package nsis
     mv "$out/jabberwrite_${version}_x64-setup.exe" "dist/${name}_x64-setup.exe"
+    ;;
+  *)
+    echo "No packages for $(uname -s), only for Linux and Windows." >&2
+    exit 1
     ;;
 esac
 ls -l dist

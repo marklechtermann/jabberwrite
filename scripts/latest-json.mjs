@@ -19,8 +19,6 @@ const packages = {
   "linux-x86_64-appimage": "amd64.AppImage",
   "linux-x86_64-deb": "amd64.deb",
   "linux-x86_64-pacman": "x86_64.pkg.tar.zst",
-  "darwin-aarch64": "aarch64.app.tar.gz",
-  "darwin-aarch64-app": "aarch64.app.tar.gz",
 };
 
 const platforms = {};
