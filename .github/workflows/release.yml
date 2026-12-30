@@ -58,23 +58,19 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Without the secrets in its environment.
+      - name: Install signer
+        run: npm install --global @tauri-apps/cli@2.12.4
 
-      # Keeps the installed cargo-packager.
-      - uses: swatinem/rust-cache@v2
-
-      - name: Install cargo-packager
-        run: cargo install cargo-packager --version 0.11.8 --locked
-
-      # The secrets keep the names from the time of the Tauri updater; the key format is the same.
+      # Not `cargo packager signer`: it rejects our key, which has no password, with
+      # "Wrong password for that key".
       - name: Sign packages
         env:
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          # Empty for a key without a password; not passing it would ask for one.
-          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for file in dist/*; do
-            cargo packager signer sign --password "$PASSWORD" "$file"
+            tauri signer sign "$file"
           done
 
       - name: Write latest.json
