@@ -118,7 +118,7 @@ JABBERWRITE_TEST_WAVS=~/dictations \
 Release builds sign their updates (ADR 0005). One-time setup:
 
 ```sh
-cargo packager signer generate --path ~/.config/jabberwrite-release.key
+npx @tauri-apps/cli@2.12.4 signer generate -w ~/.config/jabberwrite-release.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.config/jabberwrite-release.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # only if you set a password
 ```
