@@ -8,7 +8,7 @@
 - **Dead simple.** One shortcut, a tray icon, a tiny badge while recording. No accounts, no cloud, no bells and whistles.
 - **Multilingual.** 25 languages, no language setting needed. Switch languages from one prompt to the next.
 - **Fast and private.** Runs fully offline on your machine after a one-time model download (~670 MB).
-- **Windows, macOS and Linux.**
+- **Windows and Linux.** The code should also work on macOS, but there are currently no builds for it.
 
 ## Usage
 
@@ -36,7 +36,7 @@ Updates are checked only when you ask: tray → **Check for Updates…**, or **S
 
 ### Platform notes
 
-- **macOS:** builds are unsigned. Right-click the app → Open on first launch. Grant Microphone, Input Monitoring and Accessibility permissions, then restart the app.
+- **macOS:** there are currently no builds or tests for it. It should still work when built from source (see [Development](#development)). Grant Microphone, Input Monitoring and Accessibility permissions, then restart the app.
 - **Windows:** builds are unsigned; SmartScreen may warn on first launch.
 - **Linux, X11:** works out of the box.
 - **Linux, company machines:** prefer the `.deb`. An AppImage runs from a temporary mount under `/tmp`, and endpoint security tools (EDR) may flag it there as "process memory injection from a writable directory". The trigger is normal desktop work (overlay drawing, the paste keystroke), not injected code. The `.deb` installs to `/usr/bin` and gets the same updates.
@@ -83,23 +83,31 @@ Every recognized text is also appended to `history.jsonl` in the data directory 
 
 ## Development
 
-Requirements: Rust (stable), Node.js (LTS), and on Linux:
+Requirements: Rust (stable), and on Linux:
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev libdbus-1-dev
+sudo apt-get install libasound2-dev libfontconfig-dev
 ```
 
 ```sh
-npm install
-npm run tauri dev      # run the app
-npm run tauri build    # build installers
-cd src-tauri && cargo test
+cargo run
+cargo test
 ```
+
+The user interface is written in [Slint](https://slint.dev) (`ui/`); there are [extensions for editors](https://docs.slint.dev/latest/docs/slint/guide/tooling/manual-setup/) with a live preview.
+
+To build the installers into `dist/` (Linux and Windows):
+
+```sh
+cargo install cargo-packager --version 0.11.8 --locked
+scripts/package.sh
+```
+
+After every change to `Cargo.lock`, run `node scripts/generate-licenses.mjs`, the only thing that needs Node.js.
 
 To compare speech models on your own voice, record a few dictations as `.wav`, put the correct text next to each as `.txt` with the same name, and run (separate the model directories with `;` on Windows):
 
 ```sh
-cd src-tauri
 JABBERWRITE_TEST_MODELS=~/.local/share/jabberwrite/models/parakeet-tdt-0.6b-ultra-int8:~/.local/share/jabberwrite/models/orukeet-v0.1.0-int8 \
 JABBERWRITE_TEST_WAVS=~/dictations \
   cargo test --release compare_models -- --ignored --nocapture
@@ -110,12 +118,12 @@ JABBERWRITE_TEST_WAVS=~/dictations \
 Release builds sign their updates (ADR 0005). One-time setup:
 
 ```sh
-npm run tauri signer generate -- -w ~/.tauri/jabberwrite.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/jabberwrite.key
+cargo packager signer generate --path ~/.config/jabberwrite-release.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.config/jabberwrite-release.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # only if you set a password
 ```
 
-Paste the printed public key into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. Keep a backup of the private key: without it, installed apps can never update again.
+Paste the content of the `.pub` file into `PUBLIC_KEY` in `src/update/release.rs`. Keep a backup of the private key: without it, installed apps can never update again.
 
 Planning lives in [`docs/`](docs/) ([ideas](docs/ideas.md), specs, ADRs); see [AGENTS.md](AGENTS.md).
 
@@ -123,8 +131,11 @@ Planning lives in [`docs/`](docs/) ([ideas](docs/ideas.md), specs, ADRs); see [A
 
 - Speech recognition: [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, a fine-tune of [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in the [INT8 export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8) of the sherpa-onnx project. The model weights are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and downloaded at runtime; they are not part of this repository.
 - Runtime: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0).
-- All other open source components and their license texts are listed in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) and in the app under Settings > Licenses. The file is generated with `npm run licenses` (see [AGENTS.md](AGENTS.md)).
+- User interface: [Slint](https://slint.dev), used under its royalty-free license.
+- All other open source components and their license texts are listed in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) and in the app under Settings > Licenses. The file is generated with `node scripts/generate-licenses.mjs`.
 
 ## License
 
 Copyright 2026 Mark Lechtermann. Licensed under [Apache-2.0](LICENSE).
+
+The binaries contain Slint, whose [royalty-free license](https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md) has its own terms: if you redistribute Jabberwrite, keep the "Made with Slint" badge in Settings → About, and do not put it on embedded devices. Alternatively, Slint can be used under GPLv3 (ADR 0019).

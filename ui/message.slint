@@ -1,0 +1,47 @@
+import { Button, Palette } from "std-widgets.slint";
+
+/// A question or a notice, for flows that start in the tray menu.
+export component MessageWindow inherits Window {
+    in property <string> text;
+    in property <string> accept-label: "OK";
+    /// Empty: a notice with only one button.
+    in property <string> dismiss-label;
+
+    callback accept();
+    callback dismiss();
+
+    title: "Jabberwrite update";
+    icon: @image-url("../icons/128x128.png");
+    background: Palette.background;
+    default-font-size: 14px;
+    min-width: 380px;
+    preferred-width: 380px;
+
+    forward-focus: accept-button;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 20px;
+
+        Text {
+            text: root.text;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            if root.dismiss-label != "": Button {
+                text: root.dismiss-label;
+                clicked => { root.dismiss(); }
+            }
+            accept-button := Button {
+                text: root.accept-label;
+                primary: true;
+                clicked => { root.accept(); }
+            }
+        }
+    }
+}

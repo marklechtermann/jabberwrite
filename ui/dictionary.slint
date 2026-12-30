@@ -1,0 +1,195 @@
+import { Button, LineEdit } from "std-widgets.slint";
+import { Settings, DictionaryItem } from "state.slint";
+import { Theme, Muted, Problem, Section, Row, Check } from "components.slint";
+
+/// Correct spelling plus what it is recognized as, comma-separated. Adds a new entry, or edits
+/// the one named `original`.
+component EntryEditor inherits VerticalLayout {
+    in property <string> original;
+    in property <DictionaryItem> entry;
+    property <string> error;
+    callback done();
+
+    spacing: 6px;
+
+    function submit() {
+        if (term.text.is-empty) {
+            return;
+        }
+        root.error = Settings.save-entry(root.original, term.text, forms.text);
+        if (root.error == "") {
+            term.text = "";
+            forms.text = "";
+            root.done();
+        }
+    }
+    function cancel-with(event: KeyEvent) -> EventResult {
+        if (event.text == Key.Escape && root.original != "") {
+            root.done();
+            return accept;
+        }
+        return reject;
+    }
+
+    init => {
+        if (root.original != "") {
+            term.text = root.entry.term;
+            forms.text = root.entry.forms;
+            term.focus();
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        term := LineEdit {
+            horizontal-stretch: 2;
+            min-width: 100px;
+            placeholder-text: "Correct spelling";
+            accessible-label: "Correct spelling";
+            accepted => { root.submit(); }
+            key-pressed(event) => { return root.cancel-with(event); }
+        }
+        forms := LineEdit {
+            horizontal-stretch: 3;
+            min-width: 100px;
+            placeholder-text: "Recognized as (optional)";
+            accessible-label: "Recognized as (comma-separated)";
+            accepted => { root.submit(); }
+            key-pressed(event) => { return root.cancel-with(event); }
+        }
+        Button {
+            text: root.original == "" ? "Add" : "Save";
+            primary: true;
+            enabled: !term.text.is-empty;
+            clicked => { root.submit(); }
+        }
+        if root.original != "": Button {
+            text: "Cancel";
+            clicked => { root.done(); }
+        }
+    }
+    if root.error != "": Problem {
+        text: root.error;
+    }
+}
+
+component Term inherits Text {
+    in property <DictionaryItem> entry;
+
+    text: root.entry.term;
+    font-weight: 600;
+    wrap: word-wrap;
+    vertical-alignment: center;
+}
+
+/// What an entry is recognized as.
+component Forms inherits Text {
+    in property <DictionaryItem> entry;
+
+    text: root.entry.forms != "" ? "← " + root.entry.forms
+        : root.entry.without-effect ? "too short to find by sound, add what it is recognized as"
+        : "by sound";
+    color: root.entry.forms != "" ? Theme.foreground : Theme.muted;
+    wrap: word-wrap;
+    vertical-alignment: center;
+}
+
+/// Words Jabberwrite gets wrong and how to fix them; saved on every change.
+export component DictionaryPage inherits VerticalLayout {
+    property <string> editing;
+
+    Section {
+        title: "Dictionary";
+        first: true;
+
+        StyledText {
+            default-color: Theme.muted;
+            text: @markdown("Words Jabberwrite gets wrong. The correct spelling is usually enough: words that sound like it are replaced, for example Taury by **Tauri**. If a word is recognized as something that sounds different, add that too, separated by commas, for example **nginx** ← engine x, engine ex. These forms are always replaced, in any case and with or without spaces or hyphens, so leave out ordinary words.");
+        }
+        Row {
+            Button {
+                text: "Learn a word…";
+                primary: true;
+                clicked => { Settings.learn(""); }
+            }
+            Muted {
+                horizontal-stretch: 1;
+                text: "Say the word five times; Jabberwrite collects what it hears.";
+            }
+        }
+        EntryEditor { }
+
+        if Settings.dictionary.length == 0: Muted {
+            text: "No words yet.";
+        }
+        VerticalLayout {
+            for entry in Settings.dictionary: Rectangle {
+                VerticalLayout {
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    VerticalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+
+                        if root.editing == entry.term: EntryEditor {
+                            original: entry.term;
+                            entry: entry;
+                            done => { root.editing = ""; }
+                        }
+                        if root.editing != entry.term: HorizontalLayout {
+                            spacing: 8px;
+
+                            // Fixed preferred widths, so that the columns line up.
+                            if Settings.narrow: VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0;
+                                preferred-width: 0;
+                                alignment: center;
+
+                                Term { entry: entry; }
+                                Forms { entry: entry; }
+                            }
+                            if !Settings.narrow: Term {
+                                entry: entry;
+                                horizontal-stretch: 2;
+                                min-width: 80px;
+                                preferred-width: 0;
+                            }
+                            if !Settings.narrow: Forms {
+                                entry: entry;
+                                horizontal-stretch: 3;
+                                min-width: 0;
+                                preferred-width: 0;
+                            }
+                            Row {
+                                Button {
+                                    text: "Edit";
+                                    clicked => { root.editing = entry.term; }
+                                }
+                                Button {
+                                    text: "Learn";
+                                    clicked => { Settings.learn(entry.term); }
+                                }
+                                Button {
+                                    text: "Remove";
+                                    clicked => { Settings.remove-entry(entry.term); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Check {
+            text: "Listen for these words during recognition (more accurate, about three times slower)";
+            checked <=> Settings.dictionary-hotwords;
+            toggled => { Settings.save-dictionary-hotwords(); }
+        }
+        Muted {
+            text: "Applies to words without \"recognized as\". Changing it reloads the speech model, which takes a few seconds.";
+        }
+    }
+}

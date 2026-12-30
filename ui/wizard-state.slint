@@ -1,0 +1,65 @@
+// Data and callbacks of the dictionary wizard, filled in by src/ui/wizard.rs.
+
+export enum WizardStep { word, speak, review }
+
+/// Something Jabberwrite heard; a click adds it to the forms or removes it.
+export struct Chip {
+    text: string,
+    count: int,
+    /// Why it is locked, e.g. "already correct".
+    note: string,
+    included: bool,
+    locked: bool,
+}
+
+export struct TestResult {
+    hit: bool,
+    text: styled-text,
+    /// What the recognizer wrote, to be added as a form.
+    raw: string,
+    added: bool,
+}
+
+export global Wizard {
+    in property <bool> open;
+    in property <WizardStep> step;
+    in-out property <string> term;
+    /// `term` without surplus spaces.
+    in property <string> name;
+    /// `term` is already in the dictionary.
+    in property <bool> exists;
+
+    in property <int> target;
+    in property <[string]> takes;
+    in property <bool> paused;
+    /// Listening or recognizing.
+    in property <bool> busy;
+    in property <string> listening-label;
+    in property <bool> speaking;
+    /// Loudness between 0 and 1.
+    in property <float> level;
+
+    in-out property <string> forms;
+    in property <bool> has-forms;
+    in property <[Chip]> chips;
+    in property <bool> all-correct;
+    in property <[TestResult]> tests;
+    /// Why the word cannot be saved as it is; empty if it can.
+    in property <string> problem;
+
+    in property <string> notice;
+    in property <string> error;
+
+    callback term-edited();
+    callback forms-edited();
+    callback start();
+    callback pause();
+    callback resume();
+    callback delete-take(index: int);
+    callback review();
+    callback toggle-form(text: string);
+    callback add-form(text: string);
+    callback try-it();
+    callback save();
+    callback cancel();
+}

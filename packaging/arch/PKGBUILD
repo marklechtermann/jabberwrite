@@ -10,18 +10,17 @@ url='https://github.com/marklechtermann/jabberwrite'
 license=('Apache-2.0')
 depends=(
   'alsa-lib'
-  'cairo'
-  'dbus'
+  'fontconfig'
   'gcc-libs'
-  'gdk-pixbuf2'
-  'glib2'
   'glibc'
-  'gtk3'
   'hicolor-icon-theme'
-  'libayatana-appindicator'  # tray icon; the app also loads libappindicator-gtk3 if present
-  'libsoup3'
-  'polkit'                   # pkexec, for in-app updates
-  'webkit2gtk-4.1'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'polkit'     # pkexec, for in-app updates
+  'wayland'
 )
 optdepends=(
   'xdg-desktop-portal: global hotkey and paste on Wayland'

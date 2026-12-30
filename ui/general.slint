@@ -1,0 +1,127 @@
+import { Button, Palette } from "std-widgets.slint";
+import { Settings, TestRecording } from "state.slint";
+import { Theme, Muted, Problem, Section, Row, Check, SelectableText } from "components.slint";
+
+component ShortcutField inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: start;
+
+    Rectangle {
+        min-width: 160px;
+        background: Theme.panel;
+        border-radius: 4px;
+        border-width: Settings.recording-shortcut ? 2px : 1px;
+        border-color: Settings.recording-shortcut ? Palette.accent-background : Theme.border;
+
+        HorizontalLayout {
+            padding: 6px;
+            padding-left: 12px;
+            padding-right: 12px;
+
+            Text {
+                text: !Settings.recording-shortcut ? Settings.shortcut
+                    : Settings.shortcut-preview != "" ? Settings.shortcut-preview
+                    : "Press keys…";
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Button {
+        text: Settings.recording-shortcut ? "Cancel" : "Record";
+        clicked => {
+            if (Settings.recording-shortcut) {
+                Settings.cancel-shortcut();
+            } else {
+                Settings.record-shortcut();
+            }
+        }
+    }
+}
+
+export component GeneralPage inherits VerticalLayout {
+    spacing: 8px;
+
+    Section {
+        title: "Shortcut";
+        first: true;
+
+        Muted { text: "Press once to start recording, again to stop."; }
+        ShortcutField { }
+    }
+    Section {
+        title: "Startup";
+
+        Check {
+            text: "Start Jabberwrite when I log in";
+            checked <=> Settings.autostart;
+            toggled => { Settings.save-autostart(); }
+        }
+    }
+    Section {
+        title: "Sound";
+
+        Check {
+            text: "Play a sound when recording starts and stops";
+            checked <=> Settings.sound-cues;
+            toggled => { Settings.save-sound-cues(); }
+        }
+    }
+    Section {
+        title: "Text preview";
+
+        Muted {
+            text: "Text appears after a pause, once you have spoken for a few seconds. It is visible to others when you share your screen.";
+        }
+        Check {
+            text: "Show recognized text above the microphone while I speak";
+            checked <=> Settings.show-preview;
+            toggled => { Settings.save-show-preview(); }
+        }
+    }
+    Section {
+        title: "Test recording";
+
+        Muted {
+            text: "Click to start recording, click again to stop. The text appears here and in the history; it is not pasted.";
+        }
+        Row {
+            alignment: start;
+
+            if Settings.test-recording == TestRecording.recording: Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.recording;
+            }
+            Button {
+                text: Settings.test-recording == TestRecording.recording ? "Stop recording" : "Start recording";
+                enabled: Settings.test-recording != TestRecording.recognizing;
+                clicked => { Settings.toggle-test-recording(); }
+            }
+            Muted {
+                text: Settings.test-recording == TestRecording.recognizing ? "Recognizing…"
+                    : Settings.test-recording == TestRecording.done && Settings.test-text == "" ? "Nothing recognized."
+                    : "";
+            }
+        }
+        if Settings.test-recording == TestRecording.done && Settings.test-text != "": SelectableText {
+            text: Settings.test-text;
+        }
+        if Settings.test-recording == TestRecording.failed: Problem {
+            text: Settings.test-text;
+        }
+    }
+    Section {
+        title: "Clipboard";
+
+        Muted {
+            text: "Pasting uses the clipboard briefly. By default your previous clipboard text is restored afterwards.";
+        }
+        Check {
+            text: "Keep recognized text in the clipboard";
+            checked <=> Settings.copy-to-clipboard;
+            toggled => { Settings.save-copy-to-clipboard(); }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 // Generates ACKNOWLEDGEMENTS.md, the single file with all third-party licenses (also shown in Settings > Licenses),
 // and checks every license against the allow-list below (compatibility with our Apache-2.0 license, ADR 0006).
-// Run `npm run licenses` after every change to Cargo.lock or package-lock.json; CI fails if the file is stale.
+// Run `node scripts/generate-licenses.mjs` after every change to Cargo.lock; CI fails if the file is stale.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -30,11 +30,14 @@ const allowed = new Set([
   "Unicode-3.0",
   "Unicode-DFS-2016",
   "CDLA-Permissive-2.0",
+  // Slint for desktop applications. Not an open source license: it asks us to show the "Made with Slint"
+  // badge (Settings > About) and excludes embedded devices (ADR 0019).
+  "LicenseRef-Slint-Royalty-free-2.0",
 ]);
 
-// Components that are not Cargo or npm packages: native libraries statically linked or bundled by
+// Components that are not Cargo packages: native libraries statically linked or bundled by
 // sherpa-onnx (versions from its release v2.0.1) and the speech model downloaded at runtime.
-// Add an entry here when a dependency ships outside of Cargo.lock and package-lock.json.
+// Add an entry here when a dependency ships outside of Cargo.lock.
 // `files` are license texts from third-party/.
 const manual = [
   {
@@ -116,6 +119,9 @@ const violations = [];
 const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
 
 function licenseFiles(dir) {
+  // Slint offers three licenses; we use this one.
+  const slint = join(dir, "LICENSES", "LicenseRef-Slint-Royalty-free-2.0.md");
+  if (existsSync(slint)) return [normalize(readFileSync(slint, "utf8"))];
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isFile() && /^(licen[cs]e|copying|notice|unlicense)/i.test(e.name))
@@ -174,10 +180,11 @@ function fallbackTexts(name, license, authors) {
   return [];
 }
 
-// Cargo: everything reachable from the app through normal (shipped) dependencies.
+// Cargo: everything reachable from the app through normal (shipped) dependencies, on the platforms we release for.
+const platforms = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
 const metadata = JSON.parse(
-  execFileSync("cargo", ["metadata", "--format-version", "1", "--locked"], {
-    cwd: join(root, "src-tauri"),
+  execFileSync("cargo", ["metadata", "--format-version", "1", "--locked", ...platforms.flatMap((p) => ["--filter-platform", p])], {
+    cwd: root,
     maxBuffer: 1 << 30,
     encoding: "utf8",
   }),
@@ -210,24 +217,6 @@ for (const id of seen) {
   });
 }
 
-// npm: production packages from the lockfile (dev tools are not shipped).
-const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
-for (const [path, p] of Object.entries(lock.packages)) {
-  if (!path || p.dev) continue;
-  const name = path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
-  const license = p.license ?? "UNKNOWN";
-  if (!isAllowed(license)) violations.push(`${name} ${p.version}: ${license}`);
-  const files = licenseFiles(join(root, path));
-  packages.push({
-    name,
-    version: p.version,
-    license,
-    url: `https://www.npmjs.com/package/${name}`,
-    generated: files.length === 0,
-    texts: files.length ? files : fallbackTexts(name, license, []),
-  });
-}
-
 for (const m of manual) {
   const { files, ...entry } = m;
   packages.push({ ...entry, generated: false, texts: files.map((f) => normalize(readFileSync(join(thirdParty, f), "utf8"))) });
@@ -248,6 +237,7 @@ if (missing.length) {
 // "## <license type> | <copyright line> | <count>" and sorted by type. Text lines are indented by four spaces,
 // so lines at column 0 are structure; the Licenses tab parses this format.
 const kinds = [
+  ["Slint Royalty-free 2.0", /Slint Royalty-free Desktop, Mobile, and Web Applications License/],
   ["Apache-2.0", /Apache License\s+Version 2\.0/i],
   ["MPL-2.0", /Mozilla Public License Version 2\.0/],
   ["BSL-1.0", /Boost Software License/],
@@ -267,7 +257,7 @@ const copyrightLine = /^\s*(copyright|\(c\))/i;
 function describe(text) {
   if (text.length > 50000) return { kind: "Third-party notices", detail: "" };
   const kind = kinds.find(([, re]) => re.test(text))?.[0] ?? "Other";
-  const long = ["Apache-2.0", "MPL-2.0", "BSL-1.0", "CC-BY-4.0", "CC0-1.0", "CDLA-Permissive-2.0"].includes(kind);
+  const long = ["Slint Royalty-free 2.0", "Apache-2.0", "MPL-2.0", "BSL-1.0", "CC-BY-4.0", "CC0-1.0", "CDLA-Permissive-2.0"].includes(kind);
   const line = long
     ? undefined
     : kind === "Other"
@@ -295,7 +285,7 @@ const lines = [
   "# Acknowledgements",
   "",
   "Jabberwrite is licensed under the Apache License 2.0 (see LICENSE). It includes the open source components listed below.",
-  "Generated by `npm run licenses`; do not edit by hand.",
+  "Generated by `node scripts/generate-licenses.mjs`; do not edit by hand.",
 ];
 for (const { text, kind, detail, members } of sections) {
   lines.push("", `## ${kind} | ${detail} | ${members.length}`, "");

@@ -1,0 +1,119 @@
+// Data and callbacks of the settings window, filled in by src/ui/settings.rs.
+
+export enum Topic { general, dictionary, history, permissions, updates, licenses, about }
+
+export enum TestRecording { idle, recording, recognizing, done, failed }
+
+export struct HistoryItem {
+    time: string,
+    text: string,
+}
+
+export struct DictionaryItem {
+    term: string,
+    /// What it is recognized as, comma-separated.
+    forms: string,
+    /// Too short to be found by its sound, so it needs a form.
+    without-effect: bool,
+}
+
+export enum LicenseRowKind { kind, group, component, text }
+
+/// One line of the license tree, already flattened: only visible rows exist.
+export struct LicenseRow {
+    kind: LicenseRowKind,
+    text: string,
+    detail: string,
+    url: string,
+    expanded: bool,
+}
+
+export global Settings {
+    in-out property <Topic> topic;
+    /// The window has too little room for wide rows.
+    in-out property <bool> narrow;
+    in property <string> status;
+    in property <string> config-error;
+    /// Result of the last change, shown at the top of the page.
+    in-out property <string> message;
+    in-out property <bool> message-is-error;
+
+    // Every change is saved at once; Rust sets the property back if that fails.
+    in property <string> shortcut;
+    in property <bool> recording-shortcut;
+    in property <string> shortcut-preview;
+    in-out property <bool> autostart;
+    in-out property <bool> sound-cues;
+    in-out property <bool> show-preview;
+    in-out property <bool> copy-to-clipboard;
+    in-out property <bool> dictionary-hotwords;
+    in-out property <bool> clear-history-on-exit;
+
+    callback record-shortcut();
+    callback cancel-shortcut();
+    callback save-autostart();
+    callback save-sound-cues();
+    callback save-show-preview();
+    callback save-copy-to-clipboard();
+    callback save-dictionary-hotwords();
+    callback save-clear-history-on-exit();
+
+    in property <TestRecording> test-recording;
+    in property <string> test-text;
+    callback toggle-test-recording();
+    /// Never leave the microphone open when nobody can see that it is.
+    callback stop-test-recording();
+
+    in property <[DictionaryItem]> dictionary;
+    // These return an error message, empty on success. `original` is empty for a new entry.
+    callback save-entry(original: string, term: string, forms: string) -> string;
+    callback add-correction(form: string, term: string) -> string;
+    callback remove-entry(term: string);
+    /// `term` is empty for a new word.
+    callback learn(term: string);
+
+    in property <[HistoryItem]> history;
+    in property <string> history-path;
+    callback clear-history();
+    callback copy-text(text: string);
+    /// The part of `text` between two byte offsets, in any order, on one line.
+    pure callback selected-text(text: string, anchor: int, cursor: int) -> string;
+
+    /// macOS asks for permissions.
+    in property <bool> has-permissions;
+    in property <bool> microphone-granted;
+    in property <bool> input-monitoring-granted;
+    in property <bool> accessibility-granted;
+    out property <bool> permissions-missing: root.has-permissions
+        && !(root.microphone-granted && root.input-monitoring-granted && root.accessibility-granted);
+    callback open-permission-settings(kind: string);
+
+    in property <string> update-text;
+    in property <bool> update-failed;
+    in property <bool> update-busy;
+    in property <bool> update-available;
+    callback check-update();
+    callback install-update();
+
+    in property <[LicenseRow]> licenses;
+    callback load-licenses();
+    callback toggle-license(row: int);
+
+    in property <string> version;
+    in property <string> repo-url;
+    in property <string> config-path;
+    in property <string> log-path;
+    /// "config", "logs" or "history".
+    callback open-folder(kind: string);
+    callback open-url(url: string);
+
+    public function open-topic(topic: Topic) {
+        if (topic == Topic.licenses) {
+            root.load-licenses();
+        }
+        root.stop-test-recording();
+        root.cancel-shortcut();
+        root.topic = topic;
+        root.message = "";
+    }
+}

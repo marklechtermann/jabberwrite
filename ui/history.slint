@@ -1,0 +1,185 @@
+import { Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { Settings, HistoryItem } from "state.slint";
+import { Theme, Muted, Problem, Section, Row, Check, PathRow, PageMessage } from "components.slint";
+
+/// Adds words that were recognized wrong to the dictionary, with their correct spelling.
+component CorrectionForm inherits VerticalLayout {
+    in property <string> initial;
+    property <string> error;
+    property <bool> ready: !form.text.is-empty && !term.text.is-empty;
+    callback done();
+
+    spacing: 6px;
+
+    function submit() {
+        if (!root.ready) {
+            return;
+        }
+        root.error = Settings.add-correction(form.text, term.text);
+        if (root.error == "") {
+            root.done();
+        }
+    }
+    function cancel-with(event: KeyEvent) -> EventResult {
+        if (event.text == Key.Escape) {
+            root.done();
+            return accept;
+        }
+        return reject;
+    }
+
+    init => {
+        form.text = root.initial;
+        if (root.initial == "") {
+            form.focus();
+        } else {
+            term.focus();
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        form := LineEdit {
+            min-width: 80px;
+            placeholder-text: "Recognized as";
+            accessible-label: "Recognized as";
+            accepted => { root.submit(); }
+            key-pressed(event) => { return root.cancel-with(event); }
+        }
+        term := LineEdit {
+            min-width: 80px;
+            placeholder-text: "Correct spelling";
+            accessible-label: "Correct spelling";
+            accepted => { root.submit(); }
+            key-pressed(event) => { return root.cancel-with(event); }
+        }
+    }
+    Row {
+        alignment: end;
+
+        Button {
+            text: "Cancel";
+            clicked => { root.done(); }
+        }
+        Button {
+            text: "Add to dictionary";
+            primary: true;
+            enabled: root.ready;
+            clicked => { root.submit(); }
+        }
+    }
+    if root.error != "": Problem {
+        text: root.error;
+    }
+}
+
+component HistoryEntry inherits VerticalLayout {
+    in property <HistoryItem> item;
+    property <bool> correcting;
+    /// The words that were selected when the correction was opened.
+    property <string> wrong;
+    property <bool> copied;
+
+    spacing: 6px;
+    padding-top: 6px;
+    padding-bottom: 10px;
+
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    Row {
+        Muted {
+            horizontal-stretch: 1;
+            text: root.item.time;
+        }
+        Button {
+            text: "Fix a word…";
+            // Does not take the focus, which would clear the selection.
+            clicked => {
+                root.wrong = Settings.selected-text(
+                    root.item.text,
+                    text.anchor-position-byte-offset,
+                    text.cursor-position-byte-offset);
+                root.correcting = !root.correcting;
+            }
+        }
+        Button {
+            text: root.copied ? "Copied" : "Copy";
+            min-width: 72px;
+            clicked => {
+                Settings.copy-text(root.item.text);
+                root.copied = true;
+            }
+        }
+    }
+    text := TextInput {
+        text: root.item.text;
+        color: Palette.foreground;
+        read-only: true;
+        single-line: false;
+        wrap: word-wrap;
+    }
+    if root.correcting: CorrectionForm {
+        initial: root.wrong;
+        done => { root.correcting = false; }
+    }
+}
+
+/// Fills the window: the entries scroll by themselves, so that only the visible ones exist.
+export component HistoryPage inherits VerticalLayout {
+    padding: 16px;
+    padding-left: 24px;
+    padding-right: 24px;
+    padding-bottom: 16px;
+
+    Section {
+        title: "History";
+        first: true;
+        vertical-stretch: 1;
+
+        PageMessage { }
+        Muted {
+            text: "Every recognized text is logged, so you can copy it again if pasting failed. To correct a word, select it and click \"Fix a word…\".";
+        }
+        Row {
+            Check {
+                horizontal-stretch: 1;
+                text: "Clear history when Jabberwrite quits";
+                checked <=> Settings.clear-history-on-exit;
+                toggled => { Settings.save-clear-history-on-exit(); }
+            }
+            Button {
+                text: "Clear history";
+                enabled: Settings.history.length > 0;
+                clicked => { Settings.clear-history(); }
+            }
+        }
+        if Settings.history.length == 0: Muted {
+            text: "No recognized text yet.";
+        }
+        ListView {
+            vertical-stretch: 1;
+
+            for item in Settings.history: VerticalLayout {
+                // Room for the scroll bar.
+                padding-right: 14px;
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                HistoryEntry {
+                    item: item;
+                }
+            }
+        }
+        PathRow {
+            path: Settings.history-path;
+            open-folder => { Settings.open-folder("history"); }
+        }
+    }
+}

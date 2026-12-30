@@ -1,0 +1,83 @@
+import { ListView } from "std-widgets.slint";
+import { Settings, LicenseRow, LicenseRowKind } from "state.slint";
+import { Theme, Muted, Heading } from "components.slint";
+
+component TreeRow inherits Rectangle {
+    in property <LicenseRow> item;
+    callback toggled();
+
+    property <bool> foldable: root.item.kind == LicenseRowKind.kind || root.item.kind == LicenseRowKind.group;
+    property <length> indent: root.item.kind == LicenseRowKind.kind ? 0px
+        : root.item.kind == LicenseRowKind.group ? 18px
+        : 36px;
+
+    background: root.foldable && touch.has-hover ? Theme.panel : transparent;
+    border-radius: 4px;
+
+    if root.foldable: Rectangle {
+        accessible-role: button;
+        accessible-label: root.item.text + ", " + root.item.detail;
+        accessible-expandable: true;
+        accessible-expanded: root.item.expanded;
+        accessible-action-default => { root.toggled(); }
+    }
+    touch := TouchArea {
+        enabled: root.foldable || root.item.url != "";
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.foldable) {
+                root.toggled();
+            } else {
+                Settings.open-url(root.item.url);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding: root.item.kind == LicenseRowKind.text ? 0px : 5px;
+        padding-left: root.indent + 6px;
+        spacing: 8px;
+
+        if root.foldable: Text {
+            width: 12px;
+            text: root.item.expanded ? "▾" : "▸";
+            color: Theme.muted;
+        }
+        Text {
+            horizontal-stretch: root.item.detail == "" ? 1 : 0;
+            text: root.item.text;
+            font-weight: root.item.kind == LicenseRowKind.kind ? 600 : 400;
+            font-size: root.item.kind == LicenseRowKind.text ? 12px : 14px;
+            color: root.item.kind == LicenseRowKind.text ? Theme.muted
+                : root.item.url != "" ? Theme.link
+                : Theme.foreground;
+            wrap: word-wrap;
+        }
+        if root.item.detail != "": Text {
+            horizontal-stretch: 1;
+            text: root.item.detail;
+            color: Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+export component LicensesPage inherits VerticalLayout {
+    padding: 16px;
+    padding-left: 24px;
+    padding-right: 8px;
+    padding-bottom: 8px;
+    spacing: 8px;
+
+    Heading { text: "Licenses"; }
+    Muted {
+        text: "Jabberwrite is licensed under Apache-2.0. It uses the following open source components, grouped by license.";
+    }
+    ListView {
+        vertical-stretch: 1;
+
+        for item[i] in Settings.licenses: TreeRow {
+            item: item;
+            toggled => { Settings.toggle-license(i); }
+        }
+    }
+}
